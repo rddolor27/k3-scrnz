@@ -55,6 +55,7 @@ const NOT_DEBUGGABLE = /not debuggable/i
 const APP_DATA = /^\/data\/(?:data|user\/\d+)\/([^/]+)/
 const APP_DATA_ROOT = /^\/data\/(data|user\/\d+)\/[^/]+$/
 const APP_LIST = /^\/data\/(data|user\/\d+)$/
+const PARTLY_HIDDEN = 'Android hides some items in this folder from adb.'
 // Mirrors delete_path's refusals in files.rs so the UI explains instead of failing.
 const PROTECTED = new Set([
 	'/sdcard/Android',
@@ -196,17 +197,21 @@ export const flatten = (
 			return
 		}
 		if (folder.hint !== null) note(dir, depth, 'hint', folder.hint, 'muted')
+		const entries = folder.entries ?? []
 		if (folder.error !== null && !pointsToFile(folder)) {
 			const denied = PERMISSION_DENIED.test(folder.error)
-			note(
-				dir,
-				depth,
-				'error',
-				friendlyError(dir, folder.error),
-				denied ? 'denied' : 'error',
-			)
+			if (denied && entries.length > 0) {
+				note(dir, depth, 'error', PARTLY_HIDDEN, 'muted')
+			} else {
+				note(
+					dir,
+					depth,
+					'error',
+					friendlyError(dir, folder.error),
+					denied ? 'denied' : 'error',
+				)
+			}
 		}
-		const entries = folder.entries ?? []
 		if (folder.error === null && entries.length === 0) {
 			note(dir, depth, 'empty', 'Empty folder', 'muted')
 		}

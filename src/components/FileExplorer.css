@@ -5,7 +5,7 @@
 	flex-direction: column;
 	gap: 8px;
 	min-height: 0;
-	--tree-columns: minmax(0, 1fr) 100px 130px 80px;
+	--tree-columns: minmax(0, 1fr) 100px 150px 80px;
 }
 
 .explorer button,

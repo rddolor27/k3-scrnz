@@ -242,8 +242,13 @@ pub struct FileEntry {
 }
 
 impl FileEntry {
+    // A link whose target can't be read sorts with the folders, where the UI lets it open.
     fn is_folder(&self) -> bool {
-        self.kind == FileKind::Dir || self.link_kind == Some(FileKind::Dir)
+        match self.kind {
+            FileKind::Dir => true,
+            FileKind::Link => !matches!(self.link_kind, Some(FileKind::File | FileKind::Other)),
+            _ => false,
+        }
     }
 }
 
@@ -416,9 +421,18 @@ fn parse_entry(record: &str) -> Option<FileEntry> {
     })
 }
 
-// toybox prints `path -> target` for `%N`; older builds quote both sides.
+const QUOTES: [(&str, &str); 3] = [("'", "'"), ("`", "'"), ("\"", "\"")];
+
+fn unquote(text: &str) -> &str {
+    QUOTES
+        .iter()
+        .find_map(|(open, close)| text.strip_prefix(open)?.strip_suffix(close))
+        .unwrap_or(text)
+}
+
+// toybox prints `path -> 'target'` for `%N`, with no escaping; other builds quote the path too.
 fn link_target(path: &str, long: &str) -> Option<String> {
-    for (open, close) in [("", ""), ("'", "'"), ("`", "'"), ("\"", "\"")] {
+    for (open, close) in [("", "")].iter().chain(QUOTES.iter()) {
         let Some(rest) = long
             .strip_prefix(open)
             .and_then(|rest| rest.strip_prefix(path))
@@ -427,10 +441,7 @@ fn link_target(path: &str, long: &str) -> Option<String> {
         else {
             continue;
         };
-        let target = rest
-            .strip_prefix(open)
-            .and_then(|target| target.strip_suffix(close))
-            .unwrap_or(rest);
+        let target = unquote(rest);
         if !target.is_empty() {
             return Some(target.to_owned());
         }
