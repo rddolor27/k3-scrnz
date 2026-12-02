@@ -25,8 +25,15 @@ const TerminalPanel = lazy(() =>
 type View = 'screen' | 'files' | 'info'
 type BottomPanel = 'logcat' | 'terminal'
 
+const BOTTOM_PANELS: readonly BottomPanel[] = ['logcat', 'terminal']
+const PANEL_LABELS: Record<BottomPanel, string> = {
+	logcat: 'Logcat',
+	terminal: 'Terminal',
+}
+
 const LOG_HEIGHT_KEY = 'tri.logHeight'
 const LOG_HIDDEN_KEY = 'tri.logCollapsed'
+const CLOSED_PANELS_KEY = 'tri.closedPanels'
 const CUSTOMER_KEY = 'tri.customerPanel'
 const MIN_LOG = 120
 // The emulator encodes in software; a smaller stream keeps lag low.
@@ -49,6 +56,27 @@ const save = (key: string, value: string): void => {
 	}
 }
 
+const readClosedPanels = (): ReadonlySet<BottomPanel> => {
+	try {
+		const saved = (
+			window.localStorage.getItem(CLOSED_PANELS_KEY) ?? ''
+		).split(',')
+		return new Set(BOTTOM_PANELS.filter((panel) => saved.includes(panel)))
+	} catch {
+		return new Set()
+	}
+}
+
+const panelNames = (panels: readonly BottomPanel[]): string =>
+	(panels.length > 0 ? panels : BOTTOM_PANELS)
+		.map((panel) => PANEL_LABELS[panel].toLowerCase())
+		.join(' and ')
+
+const hideTitle = (panels: readonly BottomPanel[]): string =>
+	panels.includes('logcat')
+		? `Hide ${panelNames(panels)} (logcat keeps running)`
+		: `Hide ${panelNames(panels)}`
+
 interface DevicePaneProps {
 	device: DeviceView
 }
@@ -62,11 +90,25 @@ export const DevicePane = ({ device }: DevicePaneProps): JSX.Element => {
 			return false
 		}
 	})
-	const toggleBottom = (): void => {
-		const next = !bottomHidden
-		setBottomHidden(next)
-		save(LOG_HIDDEN_KEY, String(next))
+	const [closedPanels, setClosedPanels] =
+		useState<ReadonlySet<BottomPanel>>(readClosedPanels)
+	const openPanels = BOTTOM_PANELS.filter((panel) => !closedPanels.has(panel))
+	const bottomShown = !bottomHidden && openPanels.length > 0
+	const saveClosedPanels = (next: ReadonlySet<BottomPanel>): void => {
+		setClosedPanels(next)
+		save(CLOSED_PANELS_KEY, [...next].join(','))
 	}
+	const toggleBottom = (): void => {
+		setBottomHidden(bottomShown)
+		save(LOG_HIDDEN_KEY, String(bottomShown))
+		if (!bottomShown && openPanels.length === 0) saveClosedPanels(new Set())
+	}
+	const closePanel = (panel: BottomPanel): void =>
+		saveClosedPanels(new Set([...closedPanels, panel]))
+	const openPanel = (panel: BottomPanel): void =>
+		saveClosedPanels(
+			new Set([...closedPanels].filter((closed) => closed !== panel)),
+		)
 	const tone = stateTone(device)
 	const hint = stateHint(device)
 	const online = device.state === 'device' && !device.gone
@@ -87,17 +129,13 @@ export const DevicePane = ({ device }: DevicePaneProps): JSX.Element => {
 				{online && view === 'screen' && (
 					<button
 						className='panel-toggle'
-						aria-pressed={!bottomHidden}
+						aria-pressed={bottomShown}
 						title={
-							bottomHidden
-								? 'Show logcat and terminal'
-								: 'Hide logcat and terminal (logcat keeps running)'
+							bottomShown
+								? hideTitle(openPanels)
+								: `Show ${panelNames(openPanels)}`
 						}
-						aria-label={
-							bottomHidden
-								? 'Show logcat and terminal'
-								: 'Hide logcat and terminal'
-						}
+						aria-label={`${bottomShown ? 'Hide' : 'Show'} ${panelNames(openPanels)}`}
 						onClick={toggleBottom}
 					>
 						<Icon name='panelBottom' />
@@ -126,8 +164,11 @@ export const DevicePane = ({ device }: DevicePaneProps): JSX.Element => {
 					serial={device.serial}
 					deviceName={device.name}
 					hidden={view !== 'screen'}
-					bottomHidden={bottomHidden}
+					bottomHidden={!bottomShown}
+					openPanels={openPanels}
 					onHideBottom={toggleBottom}
+					onClosePanel={closePanel}
+					onOpenPanel={openPanel}
 				/>
 			)}
 			{view === 'screen' && !online && (
@@ -183,7 +224,10 @@ interface ScreenLayoutProps {
 	deviceName: string
 	hidden: boolean
 	bottomHidden: boolean
+	openPanels: readonly BottomPanel[]
 	onHideBottom: () => void
+	onClosePanel: (panel: BottomPanel) => void
+	onOpenPanel: (panel: BottomPanel) => void
 }
 
 const ScreenLayout = ({
@@ -191,12 +235,21 @@ const ScreenLayout = ({
 	deviceName,
 	hidden,
 	bottomHidden,
+	openPanels,
 	onHideBottom,
+	onClosePanel,
+	onOpenPanel,
 }: ScreenLayoutProps): JSX.Element => {
 	const customers = useCustomerDisplays(serial)
 	const { note, showNote } = useNote()
 	const recording = useDeviceRecording({ serial, showNote })
 	const [bottom, setBottom] = useState<BottomPanel>('logcat')
+	const selected = openPanels.includes(bottom)
+		? bottom
+		: (openPanels[0] ?? null)
+	const closedPanels = BOTTOM_PANELS.filter(
+		(panel) => !openPanels.includes(panel),
+	)
 	const [logHeight, setLogHeight] = useState(() =>
 		readNumber(LOG_HEIGHT_KEY, 260),
 	)
@@ -238,6 +291,11 @@ const ScreenLayout = ({
 			save(CUSTOMER_KEY, shown ? 'hidden' : 'shown')
 			return !shown
 		})
+	}
+
+	const reopenPanel = (panel: BottomPanel): void => {
+		onOpenPanel(panel)
+		setBottom(panel)
 	}
 
 	return (
@@ -342,29 +400,63 @@ const ScreenLayout = ({
 			)}
 			<div className='log-region' hidden={bottomHidden}>
 				<div className='bottom-tabs' role='tablist'>
-					{(['logcat', 'terminal'] as const).map((panel) => (
+					{openPanels.map((panel) => (
+						<span
+							key={panel}
+							className={
+								selected === panel
+									? 'bottom-tab active'
+									: 'bottom-tab'
+							}
+						>
+							<button
+								role='tab'
+								aria-selected={selected === panel}
+								onClick={() => setBottom(panel)}
+							>
+								{PANEL_LABELS[panel]}
+							</button>
+							<button
+								className='bottom-tab-close'
+								title={
+									panel === 'terminal'
+										? 'Close Terminal (open terminals keep running)'
+										: `Close ${PANEL_LABELS[panel]}`
+								}
+								aria-label={`Close ${PANEL_LABELS[panel]}`}
+								onClick={() => onClosePanel(panel)}
+							>
+								<Icon name='close' size={14} />
+							</button>
+						</span>
+					))}
+					{closedPanels.map((panel) => (
 						<button
 							key={panel}
-							role='tab'
-							aria-selected={bottom === panel}
-							onClick={() => setBottom(panel)}
+							className='bottom-reopen'
+							title={`Open ${PANEL_LABELS[panel]}`}
+							aria-label={`Open ${PANEL_LABELS[panel]}`}
+							onClick={() => reopenPanel(panel)}
 						>
-							{panel === 'logcat' ? 'Logcat' : 'Terminal'}
+							<Icon name='plus' size={14} />
+							{PANEL_LABELS[panel]}
 						</button>
 					))}
 					<button
 						className='bottom-toggle'
-						title='Hide logcat and terminal (logcat keeps running)'
-						aria-label='Hide logcat and terminal'
+						title={hideTitle(openPanels)}
+						aria-label={`Hide ${panelNames(openPanels)}`}
 						onClick={onHideBottom}
 					>
 						<Icon name='chevronDown' />
 					</button>
 				</div>
-				<div className='bottom-body' hidden={bottom !== 'logcat'}>
-					<LogcatPanel serial={serial} />
-				</div>
-				{bottom === 'terminal' && (
+				{openPanels.includes('logcat') && (
+					<div className='bottom-body' hidden={selected !== 'logcat'}>
+						<LogcatPanel serial={serial} />
+					</div>
+				)}
+				{selected === 'terminal' && (
 					<div className='bottom-body'>
 						<Suspense
 							fallback={
