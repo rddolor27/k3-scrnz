@@ -1,310 +1,286 @@
+import './FileExplorer.css'
+
+import { useVirtualizer } from '@tanstack/react-virtual'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
+import { open as pickFiles } from '@tauri-apps/plugin-dialog'
 import {
 	type JSX,
 	type KeyboardEvent as ReactKeyboardEvent,
+	type MouseEvent as ReactMouseEvent,
 	useEffect,
+	useId,
 	useRef,
 	useState,
 } from 'react'
 
 import {
+	canOpen,
+	canSave,
+	type CreateKind,
+	type Creating,
+	deleteRefusal,
+	type DeniedHelp,
+	deniedHelp,
+	type EntryRow,
+	flatten,
+	isActionable,
+	isEntryRow,
+	matches,
+	ROOT,
+	runAsFor,
+} from '../lib/file-tree'
+import {
 	deletePath,
-	downloadFile,
-	downloadFolder,
-	type FileEntry,
-	type FileKind,
+	type DeviceItem,
 	type FileLocation,
 	listPackages,
 	makeDir,
+	makeFile,
+	openFile,
 	revealFile,
-	uploadBytes,
+	saveAs,
 	uploadPath,
 } from '../lib/ipc'
-import { error } from '../lib/log'
+import { error, warn } from '../lib/log'
 import { appDataRoot, formatSize, formatTime, joinPath } from '../lib/paths'
-import { type FolderState, runAsFor, useFileTree } from '../state/files'
+import {
+	EMPTY_SELECTION,
+	type Selection,
+	single,
+	useFileTree,
+} from '../state/files'
+import { ContextMenu, type MenuEntry } from './ContextMenu'
 import { Icon, type IconName } from './Icon'
 import { IconButton } from './IconButton'
 
-const HOME: FileLocation = { path: '/', runAs: null }
-const QUICK_PATHS = ['/', '/sdcard', '/data/local/tmp']
+const ROW_H = 24
+const OVERSCAN = 12
 const INDENT_PX = 16
-const NOTE_INDENT_PX = 24
-const NOT_A_FOLDER = /not a directory/i
-const KIND_ICON: Record<FileKind, IconName> = {
-	dir: 'folder',
-	file: 'file',
-	link: 'link',
-	other: 'special',
-}
-// Mirrors delete_path's refusals in files.rs so the button explains instead of failing.
-const PROTECTED = new Set([
-	'/sdcard/Android',
-	'/storage/emulated',
-	'/storage/emulated/0',
-	'/storage/emulated/0/Android',
-	'/storage/self',
-	'/storage/self/primary',
-	'/mnt/sdcard',
-	'/data/local/tmp',
-])
-const APP_DATA_ROOT = /^\/data\/(data|user\/\d+)\/[^/]+$/
-const APP_LIST = /^\/data\/(data|user\/\d+)$/
-const PERMISSION_DENIED = /permission denied/i
-const NOT_DEBUGGABLE = /not debuggable/i
-
-const deleteRefusal = (path: string): string | null => {
-	if (path.split('/').length - 1 < 2) {
-		return 'Top-level folders are never deleted'
-	}
-	if (PROTECTED.has(path)) return 'This storage folder is never deleted'
-	if (APP_LIST.test(path)) return "This folder holds every app's data"
-	if (APP_DATA_ROOT.test(path)) return "An app's data folder is never deleted"
-	return null
-}
-
-const friendlyError = (dir: string, error: string): string => {
-	if (!NOT_DEBUGGABLE.test(error)) return error
-	const app = runAsFor(dir, null) ?? 'this app'
-	return `Android only lets adb into debug builds, and ${app} isn't one. Android Studio can't open it either.`
-}
-
-interface DeniedHelp {
-	hint: string
-	jump: string | null
-}
-
-const deniedHelp = (dir: string): DeniedHelp => {
-	if (dir === '/storage' || dir === '/storage/emulated') {
-		return {
-			hint: 'Your files are in /storage/emulated/0, the same folder as /sdcard.',
-			jump: '/storage/emulated/0',
-		}
-	}
-	if (dir === '/data' || dir.startsWith('/data/')) {
-		return {
-			hint: 'Your apps’ private files are under /data/data (debug builds only).',
-			jump: '/data/data',
-		}
-	}
-	return {
-		hint: 'If you know a folder inside it, type its path in the box at the top.',
-		jump: null,
-	}
-}
+const QUICK_PATHS = [
+	{ path: '/sdcard', label: '/sdcard' },
+	{ path: '/sdcard/Download', label: 'Download' },
+	{ path: '/data/local/tmp', label: '/data/local/tmp' },
+]
 
 type Status =
 	| { kind: 'busy' | 'info' | 'error'; text: string }
-	| { kind: 'saved'; text: string; localPath: string }
+	| { kind: 'file'; text: string; localPath: string; warning: string | null }
 
-interface EntryRow {
-	type: 'entry'
-	key: string
-	path: string
-	parent: string
-	depth: number
-	entry: FileEntry
+interface MenuState {
+	x: number
+	y: number
+	empty: boolean
 }
 
-type Row =
-	| EntryRow
-	| {
-			type: 'note'
-			key: string
-			dir: string
-			depth: number
-			text: string
-			error: boolean
-	  }
-	| { type: 'create'; key: string; depth: number; parent: string }
+interface DropTarget {
+	dir: string | null
+}
 
-// Names with line breaks can't be addressed safely: shown, not acted on.
-const isActionable = (entry: FileEntry): boolean => !/[\n\r]/.test(entry.name)
+const count = (n: number, noun: string): string =>
+	`${n} ${noun}${n === 1 ? '' : 's'}`
 
 const baseName = (localPath: string): string =>
 	localPath.split(/[\\/]/).pop() ?? localPath
 
-const pointsToFile = (folder: FolderState | undefined): boolean =>
-	folder?.error != null && NOT_A_FOLDER.test(folder.error)
+const at = (path: string): FileLocation => ({ path, runAs: runAsFor(path) })
 
-const isExpandable = (
-	entry: FileEntry,
-	folder: FolderState | undefined,
-): boolean =>
-	entry.kind === 'dir' || (entry.kind === 'link' && !pointsToFile(folder))
+const isInside = (path: string, dir: string): boolean =>
+	path.startsWith(dir === ROOT ? ROOT : `${dir}/`)
 
-const isEntryRow = (row: Row): row is EntryRow => row.type === 'entry'
-
-const flatten = (
-	root: string,
-	folders: ReadonlyMap<string, FolderState>,
-	expanded: ReadonlySet<string>,
-	creatingIn: string | null,
-): Row[] => {
-	const rows: Row[] = []
-	const walk = (dir: string, depth: number): void => {
-		if (creatingIn === dir) {
-			rows.push({
-				type: 'create',
-				key: `${dir}#create`,
-				depth,
-				parent: dir,
-			})
-		}
-		const folder = folders.get(dir)
-		if (!folder || (folder.loading && folder.entries === null)) {
-			rows.push({
-				type: 'note',
-				key: `${dir}#loading`,
-				dir,
-				depth,
-				text: 'Loading…',
-				error: false,
-			})
-			return
-		}
-		if (folder.hint !== null) {
-			rows.push({
-				type: 'note',
-				key: `${dir}#hint`,
-				dir,
-				depth,
-				text: folder.hint,
-				error: false,
-			})
-		}
-		if (folder.error !== null && !pointsToFile(folder)) {
-			rows.push({
-				type: 'note',
-				key: `${dir}#error`,
-				dir,
-				depth,
-				text: friendlyError(dir, folder.error),
-				error: true,
-			})
-		}
-		const entries = folder.entries ?? []
-		if (folder.error === null && entries.length === 0) {
-			rows.push({
-				type: 'note',
-				key: `${dir}#empty`,
-				dir,
-				depth,
-				text: 'Empty folder',
-				error: false,
-			})
-		}
-		for (const entry of entries) {
-			const path = joinPath(dir, entry.name)
-			rows.push({
-				type: 'entry',
-				key: path,
-				path,
-				parent: dir,
-				depth,
-				entry,
-			})
-			if (expanded.has(path) && isExpandable(entry, folders.get(path))) {
-				walk(path, depth + 1)
-			}
-		}
-	}
-	walk(root, 0)
-	return rows
+// Drops `.` segments; `..` is refused so a typed path can't climb out of what it names.
+const normalizePath = (raw: string): string | null => {
+	const text = raw.trim()
+	if (!text.startsWith('/')) return null
+	const parts = text.split('/').filter((part) => part !== '' && part !== '.')
+	if (parts.includes('..')) return null
+	return `/${parts.join('/')}`
 }
+
+const isValidName = (name: string): boolean =>
+	name !== '' && name !== '.' && name !== '..' && !/[/\n\r\0]/.test(name)
+
+const isPrintable = (e: ReactKeyboardEvent): boolean =>
+	e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey
+
+const ENDS_SEARCH = new Set([
+	'ArrowLeft',
+	'ArrowRight',
+	'Delete',
+	'End',
+	'Enter',
+	'F5',
+	'Home',
+	'PageDown',
+	'PageUp',
+	'Tab',
+])
 
 interface FileExplorerProps {
 	serial: string
 }
 
 export const FileExplorer = ({ serial }: FileExplorerProps): JSX.Element => {
-	const [root, setRoot] = useState<FileLocation>(HOME)
-	const tree = useFileTree(serial, root)
-	const [selected, setSelected] = useState<string | null>(null)
+	const tree = useFileTree(serial)
 	const [status, setStatus] = useState<Status | null>(null)
-	const [confirming, setConfirming] = useState<string | null>(null)
-	const [creatingIn, setCreatingIn] = useState<string | null>(null)
-	const [dragging, setDragging] = useState(false)
-	const fileInput = useRef<HTMLInputElement>(null)
-	const listRef = useRef<HTMLDivElement>(null)
-	const dropTarget = useRef<FileLocation>(root)
-	const reloadRef = useRef(tree.reload)
+	const [confirming, setConfirming] = useState<EntryRow[] | null>(null)
+	const [creating, setCreating] = useState<Creating | null>(null)
+	const [menu, setMenu] = useState<MenuState | null>(null)
+	const [search, setSearch] = useState<string | null>(null)
+	const [drop, setDrop] = useState<DropTarget | null>(null)
+	const gridRef = useRef<HTMLDivElement>(null)
+	const scrollRef = useRef<HTMLDivElement>(null)
+	const pendingScroll = useRef<string | null>(tree.selection.lead)
+	const dropKey = useRef<string | null>(null)
+	const baseId = useId()
 
-	const rows = flatten(root.path, tree.folders, tree.expanded, creatingIn)
+	const rows = flatten(tree.folders, tree.expanded, creating)
 	const entryRows = rows.filter(isEntryRow)
-	const selectedRow = entryRows.find((r) => r.path === selected) ?? null
-	const busy = status?.kind === 'busy'
-	const actionRow =
-		!busy && selectedRow && isActionable(selectedRow.entry)
-			? selectedRow
+	const { selection } = tree
+	const lead = entryRows.find((row) => row.path === selection.lead) ?? null
+	const leadIndex = lead ? rows.indexOf(lead) : -1
+	const selectedRows = entryRows.filter((row) =>
+		selection.paths.has(row.path),
+	)
+	const actionable = selectedRows.filter((row) => isActionable(row.entry))
+	const savable = actionable.filter((row) =>
+		canSave(row, tree.folders.get(row.path)),
+	)
+	const targetDir =
+		lead && isActionable(lead.entry)
+			? lead.expandable
+				? lead.path
+				: lead.parent
 			: null
-	const targetDir = selectedRow
-		? selectedRow.entry.kind === 'dir'
-			? selectedRow.path
-			: selectedRow.parent
-		: root.path
-	const at = (path: string): FileLocation => ({
-		path,
-		runAs: runAsFor(path, root.runAs),
-	})
-	const targetRunAs = runAsFor(targetDir, root.runAs)
+	const refusal =
+		actionable.map((row) => deleteRefusal(row.path)).find(Boolean) ?? null
+	const leadOpens =
+		lead !== null &&
+		!lead.expandable &&
+		canOpen(lead, tree.folders.get(lead.path))
+	const busy = status?.kind === 'busy'
+	const leadRunAs = lead ? runAsFor(lead.path) : null
+	const rowId = (index: number): string => `${baseId}-row-${index}`
+
+	const focusGrid = (): void => gridRef.current?.focus()
+
+	const run = async (
+		busyText: string,
+		action: () => Promise<Status | null>,
+	): Promise<void> => {
+		setStatus({ kind: 'busy', text: busyText })
+		try {
+			setStatus(await action())
+		} catch (e) {
+			setStatus({ kind: 'error', text: String(e) })
+			void warn(`file explorer: ${busyText} failed: ${String(e)}`)
+		}
+	}
+
+	const upload = async (paths: string[], dir: string): Promise<void> => {
+		await run(
+			`Uploading ${count(paths.length, 'file')} to ${dir}…`,
+			async () => {
+				const failed: string[] = []
+				let last: string | null = null
+				for (const local of paths) {
+					try {
+						last = await uploadPath(serial, local, at(dir))
+					} catch (e) {
+						failed.push(`${baseName(local)}: ${String(e)}`)
+					}
+				}
+				tree.reload([dir])
+				if (dir !== ROOT) tree.expand(dir)
+				if (paths.length === 1 && last !== null) {
+					pendingScroll.current = last
+					tree.select(single(last))
+				}
+				const done = paths.length - failed.length
+				if (failed.length > 0) {
+					void warn(
+						`file explorer: upload failed: ${failed.join(' · ')}`,
+					)
+					return {
+						kind: 'error',
+						text: `Uploaded ${done} of ${paths.length}. ${failed.join(' · ')}`,
+					}
+				}
+				return {
+					kind: 'info',
+					text: `Uploaded ${count(done, 'file')} to ${dir}`,
+				}
+			},
+		)
+	}
+
+	const latest = useRef({ targetDir, upload })
 
 	useEffect(() => {
-		dropTarget.current = { path: targetDir, runAs: root.runAs }
-		reloadRef.current = tree.reload
+		latest.current = { targetDir, upload }
+	})
+
+	// Fine here: nothing from the virtualizer is passed to a memoised child.
+	// eslint-disable-next-line react-hooks/incompatible-library
+	const virtualizer = useVirtualizer({
+		count: rows.length,
+		getScrollElement: () => scrollRef.current,
+		estimateSize: () => ROW_H,
+		overscan: OVERSCAN,
+		getItemKey: (index) => rows[index]?.key ?? index,
 	})
 
 	useEffect(() => {
-		listRef.current
-			?.querySelector('tr.selected')
-			?.scrollIntoView({ block: 'nearest' })
-	}, [selected])
+		const key = pendingScroll.current
+		if (key === null) return
+		const index = rows.findIndex((row) => row.key === key)
+		if (index < 0) return
+		pendingScroll.current = null
+		virtualizer.scrollToIndex(index, { align: 'auto' })
+	})
 
 	useEffect(() => {
 		let live = true
 		let unlisten: (() => void) | null = null
-		const uploadDropped = async (paths: string[]): Promise<void> => {
-			const dir = dropTarget.current
-			setStatus({
-				kind: 'busy',
-				text: `Uploading ${paths.length} file(s)…`,
-			})
-			const failed: string[] = []
-			for (const path of paths) {
-				try {
-					await uploadPath(serial, path, dir)
-				} catch (e) {
-					failed.push(`${baseName(path)}: ${String(e)}`)
-				}
-			}
-			reloadRef.current(dir.path)
-			const done = paths.length - failed.length
-			setStatus(
-				failed.length === 0
-					? {
-							kind: 'info',
-							text: `Uploaded ${done} file(s) to ${dir.path}`,
-						}
-					: {
-							kind: 'error',
-							text: `Uploaded ${done} of ${paths.length}. ${failed.join(' · ')}`,
-						},
+
+		// Only the explorer under the cursor takes a drop, never a hidden one.
+		const targetAt = (position: {
+			x: number
+			y: number
+		}): DropTarget | null => {
+			const host = scrollRef.current
+			if (!host) return null
+			const top = document.elementFromPoint(
+				position.x / window.devicePixelRatio,
+				position.y / window.devicePixelRatio,
 			)
-			if (failed.length > 0) {
-				void error(
-					`file explorer: drop upload failed: ${failed.join(' · ')}`,
-				)
-			}
+			if (top === null || !host.contains(top)) return null
+			const dir = top.closest<HTMLElement>('[data-dir]')?.dataset.dir
+			return { dir: dir ?? latest.current.targetDir }
 		}
+
+		const show = (target: DropTarget | null): void => {
+			const key = target === null ? null : (target.dir ?? '')
+			if (dropKey.current === key) return
+			dropKey.current = key
+			setDrop(target)
+		}
+
 		getCurrentWebview()
 			.onDragDropEvent((event) => {
 				const drag = event.payload
-				if (drag.type === 'enter') setDragging(true)
-				else if (drag.type === 'leave') setDragging(false)
-				else if (drag.type === 'drop') {
-					setDragging(false)
-					if (drag.paths.length > 0) void uploadDropped(drag.paths)
+				if (drag.type === 'leave') {
+					show(null)
+					return
+				}
+				const target = targetAt(drag.position)
+				if (drag.type !== 'drop') {
+					show(target)
+					return
+				}
+				show(null)
+				if (target?.dir != null && drag.paths.length > 0) {
+					void latest.current.upload(drag.paths, target.dir)
 				}
 			})
 			.then((fn) => {
@@ -316,532 +292,976 @@ export const FileExplorer = ({ serial }: FileExplorerProps): JSX.Element => {
 					`file explorer: drag and drop unavailable: ${String(e)}`,
 				)
 			})
+
 		return (): void => {
 			live = false
 			unlisten?.()
 		}
-	}, [serial])
+	}, [])
 
-	const focusList = (): void => listRef.current?.focus()
-
-	const changeRoot = (next: FileLocation): void => {
-		setRoot(next)
-		setSelected(null)
-		setConfirming(null)
-		setCreatingIn(null)
-	}
-
-	const submitPath = (raw: string): void => {
-		const path = raw.trim().replace(/\/+$/, '') || '/'
-		if (!path.startsWith('/') || path.split('/').includes('..')) {
+	const goTo = (raw: string): void => {
+		const path = normalizePath(raw)
+		if (path === null) {
 			setStatus({
 				kind: 'error',
 				text: 'Enter an absolute device path without "..", e.g. /sdcard/Download',
 			})
 			return
 		}
-		changeRoot({ path, runAs: root.runAs })
-	}
-
-	const run = async (
-		busyText: string,
-		action: () => Promise<Status>,
-	): Promise<void> => {
-		setStatus({ kind: 'busy', text: busyText })
-		try {
-			setStatus(await action())
-		} catch (e) {
-			setStatus({ kind: 'error', text: String(e) })
-			void error(`file explorer: ${busyText} failed: ${String(e)}`)
-		}
-	}
-
-	const download = (row: EntryRow): void => {
-		if (row.entry.kind === 'dir') {
-			void run(`Downloading the ${row.entry.name} folder…`, async () => {
-				const saved = await downloadFolder(serial, at(row.path))
-				const copied = `Saved ${saved.files} file(s) from ${row.entry.name}`
-				const skipped = saved.failed.length
-				return {
-					kind: 'saved',
-					text:
-						skipped === 0
-							? copied
-							: `${copied}; ${skipped} couldn't be read (${saved.failed.slice(0, 3).join(', ')}${skipped > 3 ? ', …' : ''})`,
-					localPath: saved.path,
+		setSearch(null)
+		pendingScroll.current = path
+		tree.reveal(path)
+			.then((problem) => {
+				if (problem !== null) {
+					pendingScroll.current = null
+					setStatus({ kind: 'error', text: problem })
+					return
 				}
+				setStatus((s) => (s?.kind === 'error' ? null : s))
+				focusGrid()
 			})
-			return
+			.catch((e: unknown) => {
+				pendingScroll.current = null
+				setStatus({ kind: 'error', text: String(e) })
+			})
+	}
+
+	const select = (next: Selection, scrollTo: string | null): void => {
+		if (scrollTo !== null) pendingScroll.current = scrollTo
+		tree.select(next)
+	}
+
+	const rangeTo = (path: string, keep: ReadonlySet<string>): Selection => {
+		const anchor = selection.anchor ?? path
+		const from = entryRows.findIndex((row) => row.path === anchor)
+		const to = entryRows.findIndex((row) => row.path === path)
+		if (from < 0 || to < 0) return single(path)
+		const paths = new Set(keep)
+		for (const row of entryRows.slice(
+			Math.min(from, to),
+			Math.max(from, to) + 1,
+		)) {
+			paths.add(row.path)
 		}
-		void run(`Downloading ${row.entry.name}…`, async () => {
-			const localPath = await downloadFile(serial, at(row.path))
-			return { kind: 'saved', text: `Saved ${row.entry.name}`, localPath }
-		})
+		return { paths, lead: path, anchor }
 	}
 
-	const open = (row: EntryRow): void => {
-		if (!isActionable(row.entry)) return
-		const folder = tree.folders.get(row.path)
-		if (row.entry.kind === 'file' || pointsToFile(folder)) download(row)
-		else if (isExpandable(row.entry, folder)) tree.toggle(row.path)
+	const moveTo = (row: EntryRow | undefined, extend: boolean): void => {
+		if (!row) return
+		select(
+			extend ? rangeTo(row.path, new Set()) : single(row.path),
+			row.path,
+		)
 	}
 
-	const remove = (row: EntryRow): void => {
-		setConfirming(null)
-		void run(`Deleting ${row.entry.name}…`, async () => {
-			await deletePath(serial, at(row.path))
-			setSelected(null)
-			tree.reload(row.parent)
-			return { kind: 'info', text: `Deleted ${row.path}` }
-		})
-		focusList()
-	}
-
-	const startCreate = (): void => {
-		setCreatingIn(targetDir)
-		if (targetDir !== root.path) tree.expand(targetDir)
-	}
-
-	const createFolder = (dir: string, name: string): void => {
-		setCreatingIn(null)
-		const path = joinPath(dir, name)
-		void run(`Creating ${name}…`, async () => {
-			await makeDir(serial, at(path))
-			tree.reload(dir)
-			setSelected(path)
-			return { kind: 'info', text: `Created ${path}` }
-		})
-		focusList()
-	}
-
-	const uploadPicked = (files: File[]): void => {
-		const dir = targetDir
-		void run(`Uploading ${files.length} file(s)…`, async () => {
-			const failed: string[] = []
-			for (const file of files) {
-				try {
-					const bytes = new Uint8Array(await file.arrayBuffer())
-					await uploadBytes(serial, at(dir), file.name, bytes)
-				} catch (e) {
-					failed.push(`${file.name}: ${String(e)}`)
-				}
-			}
-			tree.reload(dir)
-			const done = files.length - failed.length
-			return failed.length === 0
-				? { kind: 'info', text: `Uploaded ${done} file(s) to ${dir}` }
+	const openOnPc = (row: EntryRow): void => {
+		if (busy) return
+		void run(`Opening ${row.entry.name}…`, async () => {
+			const opened = await openFile(serial, at(row.path))
+			return opened.launched
+				? {
+						kind: 'file',
+						text: `Opened ${row.entry.name} from`,
+						localPath: opened.path,
+						warning: null,
+					}
 				: {
-						kind: 'error',
-						text: `Uploaded ${done} of ${files.length}. ${failed.join(' · ')}`,
+						kind: 'file',
+						text: `Copied ${row.entry.name} to`,
+						localPath: opened.path,
+						warning:
+							'Not opened: Windows would run it as a program. Check it before you open it.',
 					}
 		})
 	}
 
-	const copyPath = (row: EntryRow): void => {
-		void run('Copying path…', async () => {
-			await writeText(row.path)
-			return { kind: 'info', text: `Copied ${row.path}` }
+	const activate = (row: EntryRow): void => {
+		if (!isActionable(row.entry)) return
+		if (row.expandable) tree.toggle(row.path)
+		else if (canOpen(row, tree.folders.get(row.path))) openOnPc(row)
+	}
+
+	const saveRows = (targets: EntryRow[]): void => {
+		if (busy || targets.length === 0) return
+		const items: DeviceItem[] = targets.map((row) => ({
+			...at(row.path),
+			dir: row.expandable,
+		}))
+		const [first] = targets
+		const label =
+			targets.length === 1 && first
+				? first.entry.name
+				: count(targets.length, 'item')
+		void run(`Saving ${label}…`, async () => {
+			const saved = await saveAs(serial, items)
+			if (!saved) return null
+			const failed = saved.failed.length
+			const oneFile = items.length === 1 && !items[0]?.dir
+			return {
+				kind: 'file',
+				text: oneFile
+					? `Saved ${label} to`
+					: `Saved ${count(saved.files, 'file')} to`,
+				localPath: saved.path,
+				warning:
+					failed === 0
+						? null
+						: `${failed} couldn't be read: ${saved.failed.slice(0, 3).join(', ')}${failed > 3 ? ', …' : ''}`,
+			}
 		})
 	}
 
-	const onListKey = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
-		if (e.target !== e.currentTarget || busy) return
-		const index = entryRows.findIndex((r) => r.path === selected)
-		const select = (row: EntryRow | undefined): void => {
-			if (row) setSelected(row.path)
+	const pickAndUpload = (dir: string): void => {
+		if (busy) return
+		pickFiles({ multiple: true, title: `Upload files to ${dir}` })
+			.then((picked) => {
+				if (Array.isArray(picked) && picked.length > 0) {
+					void upload(picked, dir)
+				}
+			})
+			.catch((e: unknown) => {
+				void warn(`file explorer: file picker failed: ${String(e)}`)
+				setStatus({ kind: 'error', text: String(e) })
+			})
+	}
+
+	const startCreate = (kind: CreateKind): void => {
+		if (busy || targetDir === null) return
+		setConfirming(null)
+		setCreating({ dir: targetDir, kind })
+		if (targetDir !== ROOT) tree.expand(targetDir)
+		pendingScroll.current = `${targetDir}#create`
+	}
+
+	const cancelCreate = (): void => {
+		setCreating(null)
+		focusGrid()
+	}
+
+	const create = (dir: string, kind: CreateKind, name: string): void => {
+		setCreating(null)
+		focusGrid()
+		const path = joinPath(dir, name)
+		void run(`Creating ${name}…`, async () => {
+			if (kind === 'dir') await makeDir(serial, at(path))
+			else await makeFile(serial, at(path))
+			tree.reload([dir])
+			select(single(path), path)
+			return { kind: 'info', text: `Created ${path}` }
+		})
+	}
+
+	const requestDelete = (targets: EntryRow[]): void => {
+		if (busy || targets.length === 0) return
+		const refused = targets
+			.map((row) => deleteRefusal(row.path))
+			.find(Boolean)
+		if (refused) {
+			setStatus({ kind: 'error', text: refused })
+			return
 		}
-		if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-			e.preventDefault()
-			const step = e.key === 'ArrowDown' ? 1 : -1
+		setCreating(null)
+		setConfirming(targets)
+	}
+
+	const cancelDelete = (): void => {
+		setConfirming(null)
+		focusGrid()
+	}
+
+	const remove = (targets: EntryRow[]): void => {
+		setConfirming(null)
+		focusGrid()
+		const [first] = targets
+		const label =
+			targets.length === 1 && first
+				? first.path
+				: count(targets.length, 'item')
+		void run(`Deleting ${label}…`, async () => {
+			const failed: string[] = []
+			for (const row of targets) {
+				try {
+					await deletePath(serial, at(row.path))
+				} catch (e) {
+					failed.push(`${row.entry.name}: ${String(e)}`)
+				}
+			}
+			tree.reload(targets.map((row) => row.parent))
+			const parent = first?.parent ?? ROOT
 			select(
-				entryRows[
-					Math.min(entryRows.length - 1, Math.max(0, index + step))
-				],
+				parent === ROOT ? EMPTY_SELECTION : single(parent),
+				parent === ROOT ? null : parent,
 			)
-		} else if (e.key === 'ArrowRight' && selectedRow) {
-			e.preventDefault()
-			const folder = tree.folders.get(selectedRow.path)
-			if (!isExpandable(selectedRow.entry, folder)) return
-			if (!tree.expanded.has(selectedRow.path))
-				tree.expand(selectedRow.path)
-			else select(entryRows.find((r) => r.parent === selectedRow.path))
-		} else if (e.key === 'ArrowLeft' && selectedRow) {
-			e.preventDefault()
-			if (tree.expanded.has(selectedRow.path))
-				tree.collapse(selectedRow.path)
-			else select(entryRows.find((r) => r.path === selectedRow.parent))
-		} else if (e.key === 'Enter' && !e.repeat && selectedRow) {
-			open(selectedRow)
-		} else if (e.key === 'Delete' && actionRow) {
-			const refused = deleteRefusal(actionRow.path)
-			if (refused) setStatus({ kind: 'error', text: refused })
-			else setConfirming(actionRow.path)
+			if (failed.length > 0) {
+				void warn(`file explorer: delete failed: ${failed.join(' · ')}`)
+				return { kind: 'error', text: failed.join(' · ') }
+			}
+			return { kind: 'info', text: `Deleted ${label}` }
+		})
+	}
+
+	const copyPaths = (targets: EntryRow[]): void => {
+		const [first] = targets
+		if (!first) return
+		const text = targets.map((row) => row.path).join('\n')
+		writeText(text)
+			.then(() =>
+				setStatus({
+					kind: 'info',
+					text:
+						targets.length === 1
+							? `Copied ${first.path}`
+							: `Copied ${count(targets.length, 'path')}`,
+				}),
+			)
+			.catch((e: unknown) => {
+				void warn(
+					`file explorer: copying the path failed: ${String(e)}`,
+				)
+				setStatus({ kind: 'error', text: String(e) })
+			})
+	}
+
+	const synchronize = (targets: EntryRow[]): void => {
+		if (targets.length === 0) {
+			tree.refresh()
+			return
+		}
+		const dirs = targets.map((row) =>
+			row.expandable ? row.path : row.parent,
+		)
+		const nested = entryRows
+			.filter(
+				(row) =>
+					row.open && dirs.some((dir) => isInside(row.path, dir)),
+			)
+			.map((row) => row.path)
+		tree.reload([...targets.map((row) => row.parent), ...dirs, ...nested])
+	}
+
+	const findMatch = (
+		query: string,
+		step: number,
+		skipCurrent: boolean,
+	): EntryRow | undefined => {
+		const total = entryRows.length
+		const start = Math.max(
+			0,
+			entryRows.findIndex((row) => row.path === selection.lead),
+		)
+		for (let offset = skipCurrent ? 1 : 0; offset < total; offset += 1) {
+			const row =
+				entryRows[(((start + step * offset) % total) + total) % total]
+			if (row && matches(row.entry.name, query)) return row
+		}
+		return undefined
+	}
+
+	const searchKey = (
+		e: ReactKeyboardEvent<HTMLDivElement>,
+		query: string,
+	): boolean => {
+		if (e.key === 'Escape') {
+			setSearch(null)
+		} else if (e.key === 'Backspace') {
+			const next = query.slice(0, -1)
+			setSearch(next === '' ? null : next)
+		} else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+			moveTo(
+				findMatch(query, e.key === 'ArrowDown' ? 1 : -1, true),
+				false,
+			)
+		} else if (isPrintable(e)) {
+			const next = query + e.key
+			setSearch(next)
+			moveTo(findMatch(next, 1, false), false)
+		} else if (ENDS_SEARCH.has(e.key) || e.ctrlKey || e.metaKey) {
+			setSearch(null)
+			return false
+		} else {
+			return true
+		}
+		e.preventDefault()
+		return true
+	}
+
+	const onGridKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
+		if (e.target !== e.currentTarget) return
+		if (search !== null && searchKey(e, search)) return
+		const ctrl = e.ctrlKey || e.metaKey
+		const index = lead ? entryRows.indexOf(lead) : -1
+		const page = Math.max(
+			1,
+			Math.floor((scrollRef.current?.clientHeight ?? ROW_H) / ROW_H) - 1,
+		)
+		const step = (by: number): void => {
+			const next =
+				index < 0
+					? by > 0
+						? 0
+						: entryRows.length - 1
+					: Math.min(entryRows.length - 1, Math.max(0, index + by))
+			moveTo(entryRows[next], e.shiftKey)
+		}
+		if (ctrl && e.key.toLowerCase() === 'a') {
+			select(
+				{
+					paths: new Set(entryRows.map((row) => row.path)),
+					lead: selection.lead,
+					anchor: selection.anchor,
+				},
+				null,
+			)
+		} else if (ctrl && e.key.toLowerCase() === 'c') {
+			copyPaths(actionable)
+		} else if (ctrl && e.key.toLowerCase() === 's') {
+			saveRows(savable)
+		} else if (e.key === 'ArrowDown') {
+			step(1)
+		} else if (e.key === 'ArrowUp') {
+			step(-1)
+		} else if (e.key === 'PageDown') {
+			step(page)
+		} else if (e.key === 'PageUp') {
+			step(-page)
+		} else if (e.key === 'Home') {
+			moveTo(entryRows[0], e.shiftKey)
+		} else if (e.key === 'End') {
+			moveTo(entryRows[entryRows.length - 1], e.shiftKey)
+		} else if (e.key === 'ArrowRight' && lead?.expandable) {
+			const child = entryRows[index + 1]
+			if (!lead.open) tree.expand(lead.path)
+			else if (child?.parent === lead.path) moveTo(child, false)
+		} else if (e.key === 'ArrowLeft' && lead) {
+			if (lead.open) tree.collapse(lead.path)
+			else
+				moveTo(
+					entryRows.find((row) => row.path === lead.parent),
+					false,
+				)
+		} else if (e.key === 'Enter' && lead && !e.repeat) {
+			activate(lead)
+		} else if (e.key === 'Delete') {
+			requestDelete(actionable)
 		} else if (e.key === 'F5') {
-			e.preventDefault()
 			tree.refresh()
 		} else if (e.key === 'Escape') {
+			setCreating(null)
 			setConfirming(null)
-			setCreatingIn(null)
+		} else if (isPrintable(e) && e.key !== ' ') {
+			setSearch(e.key)
+			moveTo(findMatch(e.key, 1, false), false)
+		} else {
+			return
+		}
+		e.preventDefault()
+	}
+
+	const onRowMouseDown = (row: EntryRow, e: ReactMouseEvent): void => {
+		setSearch(null)
+		if (e.button === 2) {
+			if (!selection.paths.has(row.path)) select(single(row.path), null)
+			return
+		}
+		if (e.button !== 0) return
+		const ctrl = e.ctrlKey || e.metaKey
+		if (e.shiftKey) {
+			select(rangeTo(row.path, ctrl ? selection.paths : new Set()), null)
+		} else if (ctrl) {
+			const paths = new Set(selection.paths)
+			if (paths.has(row.path)) paths.delete(row.path)
+			else paths.add(row.path)
+			select({ paths, lead: row.path, anchor: row.path }, null)
+		} else {
+			select(single(row.path), null)
 		}
 	}
 
-	const confirmRow =
-		actionRow && confirming === actionRow.path ? actionRow : null
-	const refusal = actionRow ? deleteRefusal(actionRow.path) : null
+	const onGridContextMenu = (e: ReactMouseEvent<HTMLDivElement>): void => {
+		if (e.target instanceof HTMLInputElement) return
+		e.preventDefault()
+		const onRow =
+			e.target instanceof Element &&
+			e.target.closest('[data-path]') !== null
+		if (e.target !== e.currentTarget) {
+			setMenu({ x: e.clientX, y: e.clientY, empty: !onRow })
+			return
+		}
+		const box = (
+			leadIndex >= 0 ? document.getElementById(rowId(leadIndex)) : null
+		)?.getBoundingClientRect()
+		const grid = e.currentTarget.getBoundingClientRect()
+		setMenu({
+			x: box ? box.left + 32 : grid.left + 32,
+			y: box ? box.bottom : grid.top + 32,
+			empty: lead === null,
+		})
+	}
+
+	const closeMenu = (): void => {
+		setMenu(null)
+		focusGrid()
+	}
+
+	const rowMenu = (): MenuEntry[] => {
+		const openItem: MenuEntry =
+			lead?.expandable && isActionable(lead.entry)
+				? {
+						label: lead.open ? 'Collapse' : 'Expand',
+						icon: lead.open ? 'chevronDown' : 'chevronRight',
+						shortcut: lead.open ? '←' : '→',
+						onSelect: () => tree.toggle(lead.path),
+					}
+				: {
+						label: 'Open',
+						icon: 'open',
+						shortcut: 'Enter',
+						disabled: busy || !leadOpens,
+						onSelect: (): void => {
+							if (lead) openOnPc(lead)
+						},
+					}
+		const noTarget = busy || targetDir === null
+		return [
+			openItem,
+			{
+				label: 'Save As…',
+				icon: 'download',
+				shortcut: 'Ctrl+S',
+				disabled: busy || savable.length === 0,
+				onSelect: () => saveRows(savable),
+			},
+			'separator',
+			{
+				label: 'Upload Files…',
+				icon: 'upload',
+				disabled: noTarget,
+				onSelect: (): void => {
+					if (targetDir !== null) pickAndUpload(targetDir)
+				},
+			},
+			{
+				label: 'New Folder…',
+				icon: 'folderPlus',
+				disabled: noTarget,
+				onSelect: () => startCreate('dir'),
+			},
+			{
+				label: 'New File…',
+				icon: 'filePlus',
+				disabled: noTarget,
+				onSelect: () => startCreate('file'),
+			},
+			'separator',
+			{
+				label: 'Copy Path',
+				icon: 'copy',
+				shortcut: 'Ctrl+C',
+				disabled: actionable.length === 0,
+				onSelect: () => copyPaths(actionable),
+			},
+			{
+				label: 'Synchronize',
+				icon: 'refresh',
+				onSelect: () => synchronize(selectedRows),
+			},
+			'separator',
+			{
+				label: 'Delete…',
+				icon: 'trash',
+				shortcut: 'Del',
+				danger: true,
+				hint: refusal ?? undefined,
+				disabled: busy || actionable.length === 0 || refusal !== null,
+				onSelect: () => requestDelete(actionable),
+			},
+		]
+	}
+
+	const emptyMenu = (): MenuEntry[] => [
+		{
+			label: 'Synchronize',
+			icon: 'refresh',
+			shortcut: 'F5',
+			onSelect: tree.refresh,
+		},
+		{
+			label: 'Collapse All',
+			icon: 'collapse',
+			disabled: tree.expanded.size === 0,
+			onSelect: tree.collapseAll,
+		},
+	]
+
+	const virtualItems = virtualizer.getVirtualItems()
+	const leadShown = virtualItems.some((item) => item.index === leadIndex)
+	const searchMiss =
+		search !== null &&
+		!entryRows.some((row) => matches(row.entry.name, search))
+	const [onlyTarget] = confirming ?? []
 
 	return (
 		<div className='explorer'>
 			<div className='explorer-bar'>
-				<span
-					className='tool-group'
-					role='group'
-					aria-label='Folder to browse'
-				>
-					{QUICK_PATHS.map((path) => (
-						<button
-							key={path}
-							aria-pressed={
-								root.runAs === null && root.path === path
-							}
-							onClick={() => changeRoot({ path, runAs: null })}
-						>
-							{path}
-						</button>
-					))}
-				</span>
-				<PathInput
-					key={`${root.runAs ?? ''}:${root.path}`}
-					path={root.path}
-					onSubmit={submitPath}
-				/>
-				<AppDataPicker
-					serial={serial}
-					onOpen={(pkg) =>
-						changeRoot({ path: appDataRoot(pkg), runAs: pkg })
-					}
-				/>
-				{root.runAs && (
-					<>
-						<span
-							className='badge wait'
-							title='Private app data, read through run-as'
-						>
-							run-as {root.runAs}
-						</span>
-						<button onClick={() => changeRoot(HOME)}>
-							Leave app data
-						</button>
-					</>
-				)}
-			</div>
-			<div className='explorer-bar'>
 				<span className='tool-group'>
 					<IconButton
 						icon='refresh'
-						label='Refresh'
-						hint='Refresh (F5)'
+						label='Synchronize'
+						hint='Synchronize: reload every open folder from the device (F5)'
 						onClick={tree.refresh}
 					/>
 					<IconButton
 						icon='collapse'
-						label='Collapse all'
+						label='Collapse All'
 						disabled={tree.expanded.size === 0}
 						onClick={tree.collapseAll}
 					/>
 				</span>
-				<span
-					className='explorer-target'
-					title='New folders, uploads and dropped files go here'
-				>
-					<Icon name='folderOpen' />
-					<code>{targetDir}</code>
-				</span>
-				{targetRunAs !== null && targetRunAs !== root.runAs && (
+				<PathInput
+					key={selection.lead ?? ROOT}
+					path={selection.lead ?? ROOT}
+					onSubmit={goTo}
+				/>
+				{leadRunAs !== null && (
 					<span
 						className='badge wait'
 						title='Read and changed through run-as, like Android Studio does for debug builds'
 					>
-						run-as {targetRunAs}
+						run-as {leadRunAs}
 					</span>
 				)}
-				<span className='spacer' />
-				<button disabled={busy} onClick={startCreate}>
-					<Icon name='folderPlus' />
-					New folder
+				<span className='tool-group' role='group' aria-label='Go to'>
+					{QUICK_PATHS.map(({ path, label }) => (
+						<button
+							key={path}
+							title={`Go to ${path}`}
+							onClick={() => goTo(path)}
+						>
+							{label}
+						</button>
+					))}
+				</span>
+				<AppDataPicker
+					serial={serial}
+					onOpen={(pkg) => goTo(appDataRoot(pkg))}
+				/>
+			</div>
+			<div className='explorer-bar'>
+				<button
+					disabled={busy || !leadOpens}
+					title='Open the file on this PC (Enter or double-click)'
+					onClick={() => {
+						if (lead) openOnPc(lead)
+					}}
+				>
+					<Icon name='open' />
+					Open
 				</button>
 				<button
-					disabled={busy}
-					onClick={() => fileInput.current?.click()}
+					disabled={busy || savable.length === 0}
+					title='Save the selection to this PC (Ctrl+S)'
+					onClick={() => saveRows(savable)}
+				>
+					<Icon name='download' />
+					Save As…
+				</button>
+				<button
+					disabled={busy || targetDir === null}
+					title={
+						targetDir === null
+							? 'Select a folder to upload into'
+							: `Upload files from this PC into ${targetDir}`
+					}
+					onClick={() => {
+						if (targetDir !== null) pickAndUpload(targetDir)
+					}}
 				>
 					<Icon name='upload' />
 					Upload…
 				</button>
 				<button
-					disabled={
-						actionRow?.entry.kind !== 'file' &&
-						actionRow?.entry.kind !== 'dir'
-					}
+					disabled={busy || targetDir === null}
 					title={
-						actionRow?.entry.kind === 'dir'
-							? 'Copy this folder and everything in it to Downloads\\tri-scrnz'
-							: 'Copy the selected file to Downloads\\tri-scrnz'
+						targetDir === null
+							? 'Select a folder to create it in'
+							: `Create a folder in ${targetDir}`
 					}
-					onClick={() => actionRow && download(actionRow)}
+					onClick={() => startCreate('dir')}
 				>
-					<Icon name='download' />
-					Download
+					<Icon name='folderPlus' />
+					New Folder
 				</button>
 				<button
-					disabled={!actionRow || refusal !== null}
+					disabled={busy || targetDir === null}
+					title={
+						targetDir === null
+							? 'Select a folder to create it in'
+							: `Create an empty file in ${targetDir}`
+					}
+					onClick={() => startCreate('file')}
+				>
+					<Icon name='filePlus' />
+					New File
+				</button>
+				<span className='spacer' />
+				<button
+					disabled={actionable.length === 0}
+					title='Copy the full device path (Ctrl+C)'
+					onClick={() => copyPaths(actionable)}
+				>
+					<Icon name='copy' />
+					Copy Path
+				</button>
+				<button
+					disabled={
+						busy || actionable.length === 0 || refusal !== null
+					}
 					title={
 						refusal ??
-						(actionRow
-							? 'Delete the selected item (Del)'
-							: 'Select a file or folder to delete')
+						(actionable.length > 0
+							? 'Delete the selection (Del)'
+							: 'Select files or folders to delete')
 					}
-					onClick={() => actionRow && setConfirming(actionRow.path)}
+					onClick={() => requestDelete(actionable)}
 				>
 					<Icon name='trash' />
 					Delete
 				</button>
-				<button
-					disabled={!actionRow}
-					onClick={() => actionRow && copyPath(actionRow)}
-				>
-					<Icon name='copy' />
-					Copy path
-				</button>
-				<input
-					ref={fileInput}
-					type='file'
-					multiple
-					hidden
-					onChange={(e) => {
-						const files = Array.from(e.target.files ?? [])
-						e.target.value = ''
-						if (files.length > 0) uploadPicked(files)
-					}}
-				/>
 			</div>
 
-			{confirmRow && (
+			{confirming && (
 				<div
 					className='confirm'
 					onKeyDown={(e) => {
-						if (e.key === 'Escape') {
-							setConfirming(null)
-							focusList()
-						}
+						if (e.key === 'Escape') cancelDelete()
 					}}
 				>
 					<span>
-						Delete <code>{confirmRow.path}</code>
-						{confirmRow.entry.kind === 'dir'
-							? ' and everything in it'
-							: ''}
+						{confirming.length === 1 && onlyTarget ? (
+							<>
+								Delete <code>{onlyTarget.path}</code>
+								{onlyTarget.entry.kind === 'dir'
+									? ' and everything in it'
+									: ''}
+							</>
+						) : (
+							<>
+								Delete {count(confirming.length, 'item')}
+								{confirming.some(
+									(row) => row.entry.kind === 'dir',
+								)
+									? ' and everything in the folders'
+									: ''}
+							</>
+						)}
 						? This can't be undone.
 					</span>
 					<button
 						className='danger'
-						onClick={() => remove(confirmRow)}
+						onClick={() => remove(confirming)}
 					>
 						<Icon name='trash' />
 						Delete
 					</button>
-					<button
-						autoFocus
-						onClick={() => {
-							setConfirming(null)
-							focusList()
-						}}
-					>
+					<button autoFocus onClick={cancelDelete}>
 						Cancel
 					</button>
 				</div>
 			)}
 
 			<div
-				ref={listRef}
-				className='file-list'
+				ref={gridRef}
+				className='tree'
+				role='treegrid'
+				aria-label='Device files'
+				aria-multiselectable='true'
+				aria-activedescendant={leadShown ? rowId(leadIndex) : undefined}
 				tabIndex={0}
-				onKeyDown={onListKey}
+				onKeyDown={onGridKeyDown}
+				onContextMenu={onGridContextMenu}
+				onBlur={() => setSearch(null)}
 			>
-				<table role='treegrid' aria-label='Device files'>
-					<thead>
-						<tr>
-							<th>Name</th>
-							<th className='num'>Size</th>
-							<th>Modified</th>
-							<th>Permissions</th>
-						</tr>
-					</thead>
-					<tbody>
-						{rows.map((row) => {
+				<div className='tree-header' role='row'>
+					<span role='columnheader'>Name</span>
+					<span role='columnheader'>Permissions</span>
+					<span role='columnheader'>Date</span>
+					<span role='columnheader' className='size'>
+						Size
+					</span>
+				</div>
+				<div ref={scrollRef} className='tree-body' role='rowgroup'>
+					<div
+						className='tree-canvas'
+						role='presentation'
+						style={{ height: virtualizer.getTotalSize() }}
+					>
+						{virtualItems.map((item) => {
+							const row = rows[item.index]
+							if (!row) return null
+							const top = item.start
 							if (row.type === 'entry') {
-								const folder = tree.folders.get(row.path)
-								const expandable = isExpandable(
-									row.entry,
-									folder,
-								)
 								return (
 									<TreeRow
-										key={row.key}
+										key={item.key}
+										id={rowId(item.index)}
 										row={row}
-										selected={row.path === selected}
-										expandable={expandable}
-										open={
-											expandable &&
-											tree.expanded.has(row.path)
+										top={top}
+										query={search}
+										selected={selection.paths.has(row.path)}
+										isLead={row.path === selection.lead}
+										dropHere={drop?.dir === row.path}
+										onMouseDown={(e) =>
+											onRowMouseDown(row, e)
 										}
-										onSelect={() => setSelected(row.path)}
 										onToggle={() => tree.toggle(row.path)}
-										onOpen={() => open(row)}
+										onActivate={() => activate(row)}
 									/>
 								)
 							}
-							const indent =
-								row.depth * INDENT_PX + NOTE_INDENT_PX
 							if (row.type === 'create') {
 								return (
-									<tr key={row.key}>
-										<td colSpan={4}>
-											<div
-												className='tree-name'
-												style={{ paddingLeft: indent }}
-											>
-												<Icon name='folderPlus' />
-												<FolderNameInput
-													onDone={(name) => {
-														if (name) {
-															createFolder(
-																row.parent,
-																name,
-															)
-														} else {
-															setCreatingIn(null)
-															focusList()
-														}
-													}}
-												/>
-											</div>
-										</td>
-									</tr>
+									<div
+										key={item.key}
+										className='tree-row create'
+										role='row'
+										data-dir={row.dir}
+										style={{
+											transform: `translateY(${top}px)`,
+										}}
+									>
+										<span
+											role='gridcell'
+											className='tree-cell name'
+											style={{
+												paddingLeft:
+													row.depth * INDENT_PX + 24,
+											}}
+										>
+											<Icon
+												name={
+													row.kind === 'dir'
+														? 'folderPlus'
+														: 'filePlus'
+												}
+											/>
+											<NameInput
+												kind={row.kind}
+												onDone={(name) => {
+													if (name === null)
+														cancelCreate()
+													else
+														create(
+															row.dir,
+															row.kind,
+															name,
+														)
+												}}
+											/>
+										</span>
+									</div>
 								)
 							}
-							const denied =
-								row.error && PERMISSION_DENIED.test(row.text)
 							return (
-								<tr
-									key={row.key}
-									className={
-										row.error && !denied
-											? 'tree-note err'
-											: 'tree-note'
-									}
+								<div
+									key={item.key}
+									className={`tree-row note ${row.tone}`}
+									role='row'
+									data-dir={row.dir}
+									style={{
+										transform: `translateY(${top}px)`,
+									}}
 								>
-									<td
-										colSpan={4}
-										style={{ paddingLeft: indent + 10 }}
+									<span
+										role='gridcell'
+										className='tree-note'
+										title={row.text}
+										style={{
+											paddingLeft:
+												row.depth * INDENT_PX + 24,
+										}}
 									>
-										{denied ? (
+										{row.tone === 'denied' ? (
 											<DeniedNote
 												help={deniedHelp(row.dir)}
-												onJump={(path) =>
-													changeRoot({
-														path,
-														runAs: null,
-													})
-												}
+												onJump={goTo}
 											/>
 										) : (
 											row.text
 										)}
-									</td>
-								</tr>
+									</span>
+								</div>
 							)
 						})}
-					</tbody>
-				</table>
-				{dragging && (
-					<div className='drop-overlay'>
-						Drop to upload into {targetDir}
+					</div>
+				</div>
+				{search !== null && (
+					<div className={`tree-search${searchMiss ? ' miss' : ''}`}>
+						Search for: <strong>{search}</strong>
+					</div>
+				)}
+				{drop && (
+					<div className='tree-drop'>
+						{drop.dir === null
+							? 'Drop the files on a folder to upload them'
+							: `Drop to upload into ${drop.dir}`}
 					</div>
 				)}
 			</div>
 			<StatusLine status={status} />
+			{menu && (
+				<ContextMenu
+					x={menu.x}
+					y={menu.y}
+					label={
+						menu.empty
+							? 'Device files'
+							: lead && selectedRows.length <= 1
+								? `Actions for ${lead.entry.name}`
+								: `Actions for ${count(selectedRows.length, 'item')}`
+					}
+					items={menu.empty ? emptyMenu() : rowMenu()}
+					onClose={closeMenu}
+				/>
+			)}
 		</div>
 	)
 }
 
 interface TreeRowProps {
+	id: string
 	row: EntryRow
+	top: number
+	query: string | null
 	selected: boolean
-	expandable: boolean
-	open: boolean
-	onSelect: () => void
+	isLead: boolean
+	dropHere: boolean
+	onMouseDown: (e: ReactMouseEvent) => void
 	onToggle: () => void
-	onOpen: () => void
+	onActivate: () => void
 }
 
 const TreeRow = ({
+	id,
 	row,
+	top,
+	query,
 	selected,
-	expandable,
-	open,
-	onSelect,
+	isLead,
+	dropHere,
+	onMouseDown,
 	onToggle,
-	onOpen,
-}: TreeRowProps): JSX.Element => (
-	<tr
-		className={selected ? 'selected' : undefined}
-		aria-level={row.depth + 1}
-		aria-expanded={expandable ? open : undefined}
-		aria-selected={selected}
-		onClick={onSelect}
-		onDoubleClick={onOpen}
-	>
-		<td className='name'>
-			<div
-				className='tree-name'
-				style={{ paddingLeft: row.depth * INDENT_PX }}
+	onActivate,
+}: TreeRowProps): JSX.Element => {
+	const { entry } = row
+	const classes = [
+		'tree-row',
+		'entry',
+		selected ? 'selected' : '',
+		isLead ? 'lead' : '',
+		dropHere ? 'drop-target' : '',
+	]
+	return (
+		<div
+			id={id}
+			className={classes.filter(Boolean).join(' ')}
+			role='row'
+			aria-level={row.depth + 1}
+			aria-expanded={row.expandable ? row.open : undefined}
+			aria-selected={selected}
+			data-path={row.path}
+			data-dir={row.expandable ? row.path : row.parent}
+			style={{ transform: `translateY(${top}px)` }}
+			onMouseDown={onMouseDown}
+			onDoubleClick={onActivate}
+		>
+			<span
+				role='gridcell'
+				className='tree-cell name'
+				style={{ paddingLeft: row.depth * INDENT_PX + 4 }}
 			>
-				{expandable ? (
-					<button
+				{row.expandable ? (
+					<span
 						className='tree-toggle'
-						tabIndex={-1}
-						aria-label={`${open ? 'Collapse' : 'Expand'} ${row.entry.name}`}
-						onClick={(e) => {
-							e.stopPropagation()
-							onSelect()
-							onToggle()
-						}}
+						aria-hidden='true'
+						onClick={onToggle}
 						onDoubleClick={(e) => e.stopPropagation()}
 					>
 						<Icon
-							name={open ? 'chevronDown' : 'chevronRight'}
+							name={row.open ? 'chevronDown' : 'chevronRight'}
 							size={14}
 						/>
-					</button>
+					</span>
 				) : (
 					<span className='tree-toggle' aria-hidden='true' />
 				)}
-				<Icon
-					name={
-						row.entry.kind === 'dir' && open
-							? 'folderOpen'
-							: KIND_ICON[row.entry.kind]
-					}
-				/>
-				<span className='file-name'>{row.entry.name}</span>
-			</div>
-		</td>
-		<td className='num'>
-			{row.entry.kind === 'file' ? formatSize(row.entry.size) : ''}
-		</td>
-		<td>{row.entry.modified > 0 ? formatTime(row.entry.modified) : ''}</td>
-		<td className='mode'>{row.entry.mode}</td>
-	</tr>
-)
+				<FileIcon row={row} />
+				<span className='file-name'>
+					<Highlight text={entry.name} query={query} />
+				</span>
+				{entry.linkTarget !== null && (
+					<span className='link-target'>→ {entry.linkTarget}</span>
+				)}
+			</span>
+			<span role='gridcell' className='tree-cell mode'>
+				{entry.mode}
+			</span>
+			<span role='gridcell' className='tree-cell date'>
+				{entry.modified > 0 ? formatTime(entry.modified) : ''}
+			</span>
+			<span role='gridcell' className='tree-cell size'>
+				{entry.kind === 'file' ? formatSize(entry.size) : ''}
+			</span>
+		</div>
+	)
+}
+
+interface FileIconProps {
+	row: EntryRow
+}
+
+const FileIcon = ({ row }: FileIconProps): JSX.Element => {
+	const { entry } = row
+	const special = entry.kind === 'other' || entry.linkKind === 'other'
+	const name: IconName = row.expandable
+		? row.open
+			? 'folderOpen'
+			: 'folder'
+		: special
+			? 'special'
+			: 'file'
+	return (
+		<span className={`file-icon${row.expandable ? ' folder' : ''}`}>
+			<Icon name={name} />
+			{entry.kind === 'link' && (
+				<span className='link-badge'>
+					<Icon name='linkArrow' size={10} />
+				</span>
+			)}
+		</span>
+	)
+}
+
+interface HighlightProps {
+	text: string
+	query: string | null
+}
+
+const Highlight = ({ text, query }: HighlightProps): JSX.Element => {
+	const lower = text.toLowerCase()
+	const start =
+		query && lower.length === text.length
+			? lower.indexOf(query.toLowerCase())
+			: -1
+	if (!query || start < 0) return <>{text}</>
+	const end = start + query.length
+	return (
+		<>
+			{text.slice(0, start)}
+			<mark>{text.slice(start, end)}</mark>
+			{text.slice(end)}
+		</>
+	)
+}
 
 interface DeniedNoteProps {
 	help: DeniedHelp
@@ -851,14 +1271,14 @@ interface DeniedNoteProps {
 const DeniedNote = ({ help, onJump }: DeniedNoteProps): JSX.Element => {
 	const { hint, jump } = help
 	return (
-		<span className='denied-note'>
+		<>
 			Android doesn't let adb open this folder. {hint}
 			{jump !== null && (
 				<button className='link' onClick={() => onJump(jump)}>
-					Open {jump}
+					Go to {jump}
 				</button>
 			)}
-		</span>
+		</>
 	)
 }
 
@@ -872,8 +1292,9 @@ const PathInput = ({ path, onSubmit }: PathInputProps): JSX.Element => {
 	return (
 		<input
 			className='path-input'
-			aria-label='Folder to browse'
-			title='Type a device path and press Enter'
+			aria-label='Device path'
+			title='Type a device path and press Enter to show it in the tree'
+			placeholder='/sdcard/Download'
 			spellCheck={false}
 			value={value}
 			onChange={(e) => setValue(e.target.value)}
@@ -885,30 +1306,27 @@ const PathInput = ({ path, onSubmit }: PathInputProps): JSX.Element => {
 	)
 }
 
-interface FolderNameInputProps {
+interface NameInputProps {
+	kind: CreateKind
 	onDone: (name: string | null) => void
 }
 
-const FolderNameInput = ({ onDone }: FolderNameInputProps): JSX.Element => {
+const NameInput = ({ kind, onDone }: NameInputProps): JSX.Element => {
 	const [value, setValue] = useState('')
 	const finished = useRef(false)
+	const noun = kind === 'dir' ? 'folder' : 'file'
 	const finish = (name: string | null): void => {
 		if (finished.current) return
 		finished.current = true
 		const clean = name?.trim() ?? ''
-		const valid =
-			clean !== '' &&
-			clean !== '.' &&
-			clean !== '..' &&
-			!clean.includes('/')
-		onDone(valid ? clean : null)
+		onDone(isValidName(clean) ? clean : null)
 	}
 	return (
 		<input
-			className='path-input'
-			aria-label='New folder name'
+			aria-label={`New ${noun} name`}
 			autoFocus
-			placeholder='New folder name, Enter to create, Escape to cancel'
+			spellCheck={false}
+			placeholder={`New ${noun} name, Enter to create, Escape to cancel`}
 			value={value}
 			onChange={(e) => setValue(e.target.value)}
 			onKeyDown={(e) => {
@@ -937,7 +1355,7 @@ const AppDataPicker = ({ serial, onOpen }: AppDataPickerProps): JSX.Element => {
 			.then(setPackages)
 			.catch((e: unknown) => {
 				setPackages(null)
-				void error(
+				void warn(
 					`file explorer: listing packages failed: ${String(e)}`,
 				)
 			})
@@ -965,7 +1383,7 @@ const AppDataPicker = ({ serial, onOpen }: AppDataPickerProps): JSX.Element => {
 				{packages?.map((pkg) => <option key={pkg} value={pkg} />)}
 			</datalist>
 			<button disabled={!value.trim()} onClick={submit}>
-				Open app data
+				Show app data
 			</button>
 		</span>
 	)
@@ -979,23 +1397,22 @@ const StatusLine = ({ status }: StatusLineProps): JSX.Element => {
 	if (!status) {
 		return (
 			<div className='explorer-status muted'>
-				Click the arrow next to a folder to open it in place.
-				Double-click a file to download it, or select a folder and press
-				Download to copy all of it. Drop files here to upload them into
-				the folder shown above the list.
+				Double-click a folder to expand it, or a file to open it on this
+				PC. Right-click for Save As, Upload, New and Delete. Drop files
+				on a folder to upload them.
 			</div>
 		)
 	}
-	if (status.kind === 'saved') {
+	if (status.kind === 'file') {
 		const { localPath } = status
 		return (
 			<div className='explorer-status ok'>
-				{status.text} to <code>{localPath}</code>
+				{status.text} <code>{localPath}</code>
 				<button
 					className='link'
 					onClick={() => {
 						revealFile(localPath).catch((e: unknown) => {
-							void error(
+							void warn(
 								`file explorer: reveal failed: ${String(e)}`,
 							)
 						})
@@ -1003,6 +1420,9 @@ const StatusLine = ({ status }: StatusLineProps): JSX.Element => {
 				>
 					Show in folder
 				</button>
+				{status.warning !== null && (
+					<span className='warn'>{status.warning}</span>
+				)}
 			</div>
 		)
 	}
