@@ -159,6 +159,19 @@ const GLYPHS = {
 			<path d='M2.5 2.5l11 11' />
 		</>
 	),
+	open: (
+		<>
+			<path d='M9.5 2.5h4v4M13.5 2.5 8 8' />
+			<path d='M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3' />
+		</>
+	),
+	filePlus: (
+		<>
+			<path d='M4 2.5h5l3 3v8H4z' />
+			<path d='M9 2.5v3h3M8 7.5v4M6 9.5h4' />
+		</>
+	),
+	linkArrow: <path d='M4 12 12 4M6 4h6v6' />,
 } satisfies Record<string, JSX.Element>
 
 export type IconName = keyof typeof GLYPHS

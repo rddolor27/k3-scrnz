@@ -225,6 +225,8 @@ export interface FileEntry {
 	size: number
 	modified: number
 	mode: string
+	linkTarget: string | null
+	linkKind: FileKind | null
 }
 
 export interface Listing {
@@ -241,30 +243,32 @@ export interface FileLocation {
 export const listDir = (serial: string, at: FileLocation): Promise<Listing> =>
 	invoke<Listing>('list_dir', { serial, path: at.path, runAs: at.runAs })
 
-export const downloadFile = (
-	serial: string,
-	file: FileLocation,
-): Promise<string> =>
-	invoke<string>('download_file', {
-		serial,
-		path: file.path,
-		runAs: file.runAs,
-	})
+export interface DeviceItem extends FileLocation {
+	dir: boolean
+}
 
-export interface FolderSaved {
+export interface Saved {
 	path: string
 	files: number
 	failed: string[]
 }
 
-export const downloadFolder = (
+// Resolves null when the user closes the save dialog.
+export const saveAs = (
 	serial: string,
-	folder: FileLocation,
-): Promise<FolderSaved> =>
-	invoke<FolderSaved>('download_folder', {
+	items: DeviceItem[],
+): Promise<Saved | null> => invoke<Saved | null>('save_as', { serial, items })
+
+export interface Opened {
+	path: string
+	launched: boolean
+}
+
+export const openFile = (serial: string, file: FileLocation): Promise<Opened> =>
+	invoke<Opened>('open_file', {
 		serial,
-		path: folder.path,
-		runAs: folder.runAs,
+		path: file.path,
+		runAs: file.runAs,
 	})
 
 export const uploadPath = (
@@ -284,27 +288,11 @@ const toHex = (text: string): string =>
 		b.toString(16).padStart(2, '0'),
 	).join('')
 
-export const uploadBytes = (
-	serial: string,
-	dir: FileLocation,
-	name: string,
-	bytes: Uint8Array,
-): Promise<string> =>
-	invoke<string>('upload_bytes', bytes, {
-		headers: {
-			'x-tri-upload': toHex(
-				JSON.stringify({
-					serial,
-					dir: dir.path,
-					name,
-					runAs: dir.runAs,
-				}),
-			),
-		},
-	})
-
 export const makeDir = (serial: string, at: FileLocation): Promise<void> =>
 	invoke<void>('make_dir', { serial, path: at.path, runAs: at.runAs })
+
+export const makeFile = (serial: string, at: FileLocation): Promise<void> =>
+	invoke<void>('make_file', { serial, path: at.path, runAs: at.runAs })
 
 export const deletePath = (serial: string, at: FileLocation): Promise<void> =>
 	invoke<void>('delete_path', { serial, path: at.path, runAs: at.runAs })
