@@ -1,7 +1,7 @@
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { type JSX, type ReactNode, useEffect, useRef, useState } from 'react'
 
-import { mapKey } from '../input/keyboard'
+import { mapKey, metaState } from '../input/keyboard'
 import { KEY } from '../input/keycodes'
 import { toDevice, wheelToScroll } from '../input/pointer'
 import {
@@ -496,6 +496,20 @@ export const ScreenView = ({
 			}
 			const onKey = (e: KeyboardEvent, action: 0 | 1): void => {
 				repeat = action === 0 && e.repeat ? repeat + 1 : 0
+				// Released by physical key: Alt pressed meanwhile would otherwise swallow the key-up and leave it held on the device.
+				const held = action === 1 ? downKeys.get(e.code) : undefined
+				if (held !== undefined) {
+					downKeys.delete(e.code)
+					e.preventDefault()
+					send({
+						t: 'key',
+						action: 1,
+						keycode: held,
+						repeat: 0,
+						meta: metaState(e),
+					})
+					return
+				}
 				const mapped = mapKey(e, action, repeat)
 				if (mapped.kind === 'ignore') return
 				e.preventDefault()
@@ -517,8 +531,8 @@ export const ScreenView = ({
 				const { message } = mapped
 				if (message.t === 'key') {
 					// Only release keys this canvas pressed (not app shortcuts or Ctrl+V).
-					if (action === 0) downKeys.set(e.code, message.keycode)
-					else if (!downKeys.delete(e.code)) return
+					if (action === 1) return
+					downKeys.set(e.code, message.keycode)
 				}
 				send(message)
 			}
