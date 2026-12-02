@@ -9,6 +9,7 @@ use thiserror::Error;
 const MAX_NAME_LEN: usize = 40;
 const APP_PACKAGE_KEY: &str = "appPackage";
 const ACCEPTED_LICENSES_KEY: &str = "acceptedLicenses";
+const WIRELESS_AUTO_KEY: &str = "wirelessAutoConnect";
 const DEFAULT_LOG_RING_SIZE: usize = 50_000;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -74,6 +75,47 @@ impl ConfigStore {
             .flatten()
             .filter_map(|hash| hash.as_str().map(str::to_owned))
             .collect()
+    }
+
+    pub fn wireless_auto(&self) -> HashSet<String> {
+        self.lock()
+            .other
+            .get(WIRELESS_AUTO_KEY)
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|serial| serial.as_str().map(str::to_owned))
+            .collect()
+    }
+
+    pub async fn set_wireless_auto(
+        self: &Arc<Self>,
+        serial: String,
+        on: bool,
+    ) -> Result<(), ConfigError> {
+        if self.wireless_auto().contains(&serial) == on {
+            return Ok(());
+        }
+        let store = Arc::clone(self);
+        tauri::async_runtime::spawn_blocking(move || {
+            store.save_with(|config| {
+                let list = config
+                    .other
+                    .entry(WIRELESS_AUTO_KEY)
+                    .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+                if !list.is_array() {
+                    *list = serde_json::Value::Array(Vec::new());
+                }
+                if let Some(serials) = list.as_array_mut() {
+                    serials.retain(|known| known.as_str() != Some(&serial));
+                    if on {
+                        serials.push(serial.into());
+                    }
+                }
+            })
+        })
+        .await
+        .map_err(|e| ConfigError::Task(e.to_string()))?
     }
 
     pub fn log_ring_size(&self) -> usize {

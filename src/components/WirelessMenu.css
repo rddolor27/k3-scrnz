@@ -1,0 +1,231 @@
+.wifi-menu {
+	position: relative;
+	display: flex;
+	flex: none;
+	align-items: center;
+}
+
+.wifi-menu > button {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 10px;
+	border: 1px solid var(--border);
+	border-radius: 5px;
+	background: var(--panel-raised);
+	cursor: pointer;
+}
+
+.wifi-menu > button:hover,
+.wifi-menu > button[aria-expanded='true'] {
+	border-color: var(--accent);
+}
+
+.wifi-count {
+	min-width: 18px;
+	padding: 0 5px;
+	border-radius: 9px;
+	background: var(--accent);
+	color: var(--bg);
+	font-size: 11px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	line-height: 18px;
+	text-align: center;
+}
+
+.wifi-popover {
+	position: absolute;
+	z-index: 10;
+	top: calc(100% + 4px);
+	left: 0;
+	display: grid;
+	gap: 12px;
+	width: 420px;
+	max-width: calc(100vw - 24px);
+	max-height: calc(100vh - 72px);
+	padding: 12px;
+	overflow-y: auto;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--panel-raised);
+	box-shadow: 0 8px 24px rgb(0 0 0 / 40%);
+	font-size: 13px;
+}
+
+.wifi-popover.align-right {
+	right: 0;
+	left: auto;
+}
+
+.wifi-head {
+	display: flex;
+	align-items: baseline;
+	gap: 10px;
+}
+
+.wifi-head h2,
+.wifi-section h3 {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.wifi-scan,
+.wifi-meta,
+.wifi-note,
+.wifi-empty {
+	color: var(--muted);
+}
+
+.wifi-scan,
+.wifi-meta,
+.wifi-note,
+.wifi-empty,
+.wifi-status {
+	margin: 0;
+	font-size: 12px;
+}
+
+.wifi-section {
+	display: grid;
+	gap: 6px;
+	padding-top: 10px;
+	border-top: 1px solid var(--border);
+}
+
+.wifi-list {
+	display: grid;
+	gap: 2px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.wifi-row {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 6px 10px;
+	padding: 6px 4px;
+	border-radius: 5px;
+}
+
+.wifi-row:hover {
+	background: var(--panel);
+}
+
+.wifi-info {
+	display: grid;
+	min-width: 0;
+}
+
+.wifi-name,
+.wifi-meta {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.wifi-name {
+	font-weight: 600;
+}
+
+.wifi-actions {
+	display: flex;
+	gap: 6px;
+}
+
+.wifi-popover button {
+	padding: 3px 10px;
+	border: 1px solid var(--border);
+	border-radius: 5px;
+	background: var(--panel);
+	cursor: pointer;
+}
+
+.wifi-popover button:hover:not(:disabled) {
+	border-color: var(--accent);
+}
+
+.wifi-popover button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.wifi-popover button.primary {
+	border-color: var(--accent);
+	color: var(--accent);
+}
+
+.wifi-form {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.wifi-pair {
+	grid-column: 2 / -1;
+	flex-wrap: wrap;
+}
+
+.wifi-pair .wifi-note {
+	flex-basis: 100%;
+}
+
+.wifi-input {
+	flex: 1;
+	min-width: 0;
+	padding: 4px 8px;
+	border: 1px solid var(--border);
+	border-radius: 5px;
+	outline: none;
+	background: var(--bg);
+	font-family: 'Cascadia Mono', Consolas, monospace;
+	font-size: 12px;
+}
+
+.wifi-input:focus {
+	border-color: var(--accent);
+}
+
+.wifi-code {
+	flex: none;
+	width: 84px;
+	letter-spacing: 0.15em;
+}
+
+.wifi-popover button.wifi-link {
+	justify-self: start;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--accent);
+}
+
+.wifi-popover button.wifi-link:hover {
+	text-decoration: underline;
+}
+
+.wifi-status {
+	padding: 6px 8px;
+	border-radius: 5px;
+	background: var(--panel);
+}
+
+.wifi-status.ok {
+	color: var(--ok);
+}
+
+.wifi-status.wait {
+	color: var(--wait);
+}
+
+.wifi-status.bad {
+	color: var(--bad);
+}
+
+.tab-wifi {
+	display: flex;
+	color: var(--muted);
+}

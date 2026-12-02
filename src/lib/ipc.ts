@@ -500,3 +500,53 @@ export const onAdbStatus = (
 	handler: (status: AdbStatus) => void,
 ): Promise<UnlistenFn> =>
 	listen<AdbStatus>('adb-status', (event) => handler(event.payload))
+
+export interface WirelessDevice {
+	id: string
+	name: string
+	serial: string | null
+	address: string | null
+	secure: boolean
+	pairAddress: string | null
+	connected: string | null
+	auto: boolean
+}
+
+export interface WirelessView {
+	discovery: boolean
+	devices: WirelessDevice[]
+}
+
+const MDNS_SERIAL = /\._adb(-tls-connect)?\._tcp$/
+
+export const isAddressSerial = (serial: string): boolean =>
+	/^[\w.-]+:\d{1,5}$/.test(serial)
+
+export const isWireless = (serial: string): boolean =>
+	isAddressSerial(serial) || MDNS_SERIAL.test(serial)
+
+export const shortSerial = (serial: string): string =>
+	serial.replace(MDNS_SERIAL, '')
+
+export const getWireless = (): Promise<WirelessView> =>
+	invoke<WirelessView>('get_wireless')
+
+export const connectWireless = (address: string): Promise<string> =>
+	invoke<string>('connect_wireless', { address })
+
+export const disconnectWireless = (serial: string): Promise<void> =>
+	invoke<void>('disconnect_wireless', { serial })
+
+export const pairWireless = (
+	address: string,
+	code: string,
+): Promise<string | null> =>
+	invoke<string | null>('pair_wireless', { address, code })
+
+export const switchToWifi = (serial: string): Promise<string> =>
+	invoke<string>('switch_to_wifi', { serial })
+
+export const onWirelessChanged = (
+	handler: (view: WirelessView) => void,
+): Promise<UnlistenFn> =>
+	listen<WirelessView>('wireless-changed', (event) => handler(event.payload))

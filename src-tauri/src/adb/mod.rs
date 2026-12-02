@@ -7,7 +7,8 @@ mod sync;
 
 pub use error::AdbError;
 pub use host::{
-    AdbServer, DeviceInfo, DeviceSel, DeviceState, Tracker, executable, find_adb, sdk_roots,
+    AdbServer, DeviceInfo, DeviceSel, DeviceState, MdnsKind, MdnsService, Tracker, executable,
+    find_adb, sdk_roots,
 };
 pub use shell::{
     ShellEvent, ShellOutput, ShellProcess, ShellReader, ShellWriter, shell, shell_pty, shell_quote,

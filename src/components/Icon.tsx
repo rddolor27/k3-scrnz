@@ -83,6 +83,14 @@ const GLYPHS = {
 			<path d='M7 11.6h2' />
 		</>
 	),
+	wifi: (
+		<>
+			<path d='M1.6 6.6a9 9 0 0 1 12.8 0' />
+			<path d='M3.8 8.8a6 6 0 0 1 8.4 0' />
+			<path d='M5.9 10.9a3 3 0 0 1 4.2 0' />
+			<circle cx='8' cy='13' r='0.9' fill='currentColor' stroke='none' />
+		</>
+	),
 	folder: <path d={FOLDER_OUTLINE} />,
 	folderOpen: (
 		<>

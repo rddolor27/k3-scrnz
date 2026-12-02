@@ -8,13 +8,16 @@ use serde::{Serialize, Serializer};
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 
-use super::framing::{read_protocol_string, read_status, send_request};
+use super::framing::{read_protocol_string, read_reply, read_status, send_request};
 use super::{AdbError, AdbStream};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Windows gives up on an unreachable address after ~21 s.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const PAIR_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Always `127.0.0.1`, never `localhost`: the Windows server binds IPv4 loopback only.
 #[derive(Clone, Debug)]
@@ -161,6 +164,46 @@ fn parse_device_line(line: &str) -> Option<DeviceInfo> {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MdnsKind {
+    Connect,
+    Pairing,
+    Legacy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MdnsService {
+    pub instance: String,
+    pub kind: MdnsKind,
+    pub address: String,
+}
+
+/// One `instance\tservice\tipv4:port` line per service (adb 37).
+pub fn parse_mdns_services(text: &str) -> Vec<MdnsService> {
+    text.lines().filter_map(parse_mdns_line).collect()
+}
+
+fn parse_mdns_line(line: &str) -> Option<MdnsService> {
+    let mut fields = line.split('\t').map(str::trim);
+    let instance = fields.next().filter(|f| !f.is_empty())?;
+    let kind = match fields.next()?.trim_end_matches('.') {
+        "_adb-tls-connect._tcp" => MdnsKind::Connect,
+        "_adb-tls-pairing._tcp" => MdnsKind::Pairing,
+        "_adb._tcp" => MdnsKind::Legacy,
+        _ => return None,
+    };
+    let address = fields.next()?;
+    let (host, port) = address.rsplit_once(':')?;
+    if host.is_empty() || !port.parse::<u16>().is_ok_and(|port| port > 0) {
+        return None;
+    }
+    Some(MdnsService {
+        instance: instance.to_owned(),
+        kind,
+        address: address.to_owned(),
+    })
+}
+
 /// Never write to a tracker: the server closes it.
 pub struct Tracker {
     stream: TcpStream,
@@ -178,7 +221,14 @@ impl Tracker {
 
 /// A server that accepts but never answers (e.g. still initializing USB) must not hang us.
 async fn handshake<T>(exchange: impl Future<Output = Result<T, AdbError>>) -> Result<T, AdbError> {
-    tokio::time::timeout(HANDSHAKE_TIMEOUT, exchange)
+    within(HANDSHAKE_TIMEOUT, exchange).await
+}
+
+async fn within<T>(
+    limit: Duration,
+    exchange: impl Future<Output = Result<T, AdbError>>,
+) -> Result<T, AdbError> {
+    tokio::time::timeout(limit, exchange)
         .await
         .map_err(|_| AdbError::Timeout)?
         .map_err(AdbError::eof_as_server_closed)
@@ -207,6 +257,46 @@ impl AdbServer {
             read_protocol_string(&mut stream).await
         })
         .await
+    }
+
+    async fn host_reply(&self, request: &str, limit: Duration) -> Result<String, AdbError> {
+        within(limit, async {
+            let mut stream = self.connect().await?;
+            send_request(&mut stream, request).await?;
+            read_status(&mut stream).await?;
+            read_reply(&mut stream).await
+        })
+        .await
+    }
+
+    pub async fn mdns_check(&self) -> Result<String, AdbError> {
+        self.host_query("host:mdns:check").await
+    }
+
+    pub async fn mdns_services(&self) -> Result<Vec<MdnsService>, AdbError> {
+        Ok(parse_mdns_services(
+            &self.host_query("host:mdns:services").await?,
+        ))
+    }
+
+    /// Answers OKAY even when it fails: the text says which ("connected to …", "cannot connect to …").
+    pub async fn connect_device(&self, address: &str) -> Result<String, AdbError> {
+        self.host_reply(&format!("host:connect:{address}"), CONNECT_TIMEOUT)
+            .await
+    }
+
+    pub async fn disconnect_device(&self, serial: &str) -> Result<String, AdbError> {
+        // An empty address disconnects every TCP device.
+        if serial.trim().is_empty() {
+            return Err(AdbError::Protocol("disconnect needs a serial".into()));
+        }
+        self.host_reply(&format!("host:disconnect:{serial}"), HANDSHAKE_TIMEOUT)
+            .await
+    }
+
+    pub async fn pair(&self, address: &str, code: &str) -> Result<String, AdbError> {
+        self.host_reply(&format!("host:pair:{code}:{address}"), PAIR_TIMEOUT)
+            .await
     }
 
     pub async fn version(&self) -> Result<u32, AdbError> {

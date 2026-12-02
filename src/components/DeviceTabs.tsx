@@ -1,8 +1,9 @@
 import { type JSX, useRef, useState } from 'react'
 
 import { stateLabel, stateTone } from '../lib/device-state'
-import type { DeviceView } from '../lib/ipc'
+import { type DeviceView, isWireless, shortSerial } from '../lib/ipc'
 import { Icon } from './Icon'
+import { WirelessMenu } from './WirelessMenu'
 
 interface DeviceTabsProps {
 	devices: DeviceView[]
@@ -29,66 +30,79 @@ export const DeviceTabs = ({
 	} | null>(null)
 
 	return (
-		<div className='tabs' role='tablist'>
-			{onSelectGrid && (
-				<button
-					role='tab'
-					aria-selected={gridSelected}
-					className='tab tab-grid'
-					title='Every connected device in one view'
-					onClick={onSelectGrid}
-				>
-					<Icon name='devices' />
-					All devices
-				</button>
-			)}
-			{devices.map((device, index) => {
-				if (
-					device.serial === editing?.serial &&
-					device.transportId === editing.transportId
-				) {
-					return (
-						<RenameInput
-							key={device.serial}
-							initial={device.name}
-							onDone={(name) => {
-								setEditing(null)
-								if (name !== null && name !== device.name) {
-									onRename(device.serial, name)
-								}
-							}}
-						/>
-					)
-				}
-				const label = stateLabel(device)
-				const shortcut = index < 9 ? `Ctrl+${index + 1} · ` : ''
-				return (
+		<>
+			<div className='tabs' role='tablist'>
+				{onSelectGrid && (
 					<button
-						key={device.serial}
 						role='tab'
-						aria-selected={
-							!gridSelected && device.serial === selected
-						}
-						className={device.gone ? 'tab gone' : 'tab'}
-						title={`${shortcut}double-click to rename`}
-						onClick={() => onSelect(device.serial)}
-						onDoubleClick={() =>
-							setEditing({
-								serial: device.serial,
-								transportId: device.transportId,
-							})
-						}
+						aria-selected={gridSelected}
+						className='tab tab-grid'
+						title='Every connected device in one view'
+						onClick={onSelectGrid}
 					>
-						<span className={`dot ${stateTone(device)}`} />
-						<span className='tab-name'>{device.name}</span>
-						{device.name !== device.serial && (
-							<span className='tab-serial'>{device.serial}</span>
-						)}
-						{label && <span className='tab-note'>{label}</span>}
+						<Icon name='devices' />
+						All devices
 					</button>
-				)
-			})}
-		</div>
+				)}
+				{devices.map((device, index) => {
+					if (
+						device.serial === editing?.serial &&
+						device.transportId === editing.transportId
+					) {
+						return (
+							<RenameInput
+								key={device.serial}
+								initial={device.name}
+								onDone={(name) => {
+									setEditing(null)
+									if (name !== null && name !== device.name) {
+										onRename(device.serial, name)
+									}
+								}}
+							/>
+						)
+					}
+					const label = stateLabel(device)
+					const shortcut = index < 9 ? `Ctrl+${index + 1} · ` : ''
+					return (
+						<button
+							key={device.serial}
+							role='tab'
+							aria-selected={
+								!gridSelected && device.serial === selected
+							}
+							className={device.gone ? 'tab gone' : 'tab'}
+							title={`${shortcut}double-click to rename`}
+							onClick={() => onSelect(device.serial)}
+							onDoubleClick={() =>
+								setEditing({
+									serial: device.serial,
+									transportId: device.transportId,
+								})
+							}
+						>
+							<span className={`dot ${stateTone(device)}`} />
+							{isWireless(device.serial) && (
+								<span
+									className='tab-wifi'
+									title='Connected over Wi-Fi'
+								>
+									<Icon name='wifi' size={13} />
+								</span>
+							)}
+							<span className='tab-name'>{device.name}</span>
+							{device.name !== device.serial && (
+								<span className='tab-serial'>
+									{shortSerial(device.serial)}
+								</span>
+							)}
+							{label && <span className='tab-note'>{label}</span>}
+						</button>
+					)
+				})}
+			</div>
+			<WirelessMenu devices={devices} onOpen={onSelect} />
+		</>
 	)
 }
 

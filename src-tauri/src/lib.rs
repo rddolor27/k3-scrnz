@@ -13,6 +13,7 @@ mod scrcpy;
 mod stats;
 mod sysimg;
 mod terminal;
+mod wireless;
 mod ws;
 
 use std::sync::Arc;
@@ -66,6 +67,13 @@ pub fn run() {
                 Arc::clone(&config),
             ));
             devices::start(Arc::clone(&hub), adb::find_adb());
+            let wireless = Arc::new(wireless::WirelessHub::new(
+                app.handle().clone(),
+                Arc::clone(&config),
+                Arc::clone(&hub),
+            ));
+            wireless::start(Arc::clone(&wireless));
+            app.manage(wireless);
             let display_hub = Arc::new(displays::DisplayHub::new(
                 app.handle().clone(),
                 Arc::clone(&hub),
@@ -101,6 +109,11 @@ pub fn run() {
             devices::list_devices,
             devices::get_adb_status,
             devices::set_device_name,
+            wireless::get_wireless,
+            wireless::connect_wireless,
+            wireless::disconnect_wireless,
+            wireless::pair_wireless,
+            wireless::switch_to_wifi,
             displays::get_displays,
             displays::set_visible_device,
             files::list_dir,
