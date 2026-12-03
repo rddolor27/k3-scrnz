@@ -108,7 +108,10 @@ fn lock_command(lock: RotationLock, display: &DisplayFacts) -> String {
             } else {
                 ""
             };
-            format!("{release}settings put system accelerometer_rotation 1")
+            // The iMin ROM rotates both displays by user_rotation even with auto-rotate on; 0 is the natural orientation.
+            format!(
+                "{release}settings put system accelerometer_rotation 1 && settings put system user_rotation 0"
+            )
         }
     }
 }
