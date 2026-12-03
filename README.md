@@ -1,8 +1,8 @@
 <p align="center">
-  <img alt="tri.scrnz logo" src="assets/brand/icon.svg" width="200">
+  <img alt="ad3.scrnz logo" src="assets/brand/icon.svg" width="200">
 </p>
 
-<h1 align="center">tri.scrnz</h1>
+<h1 align="center">ad3.scrnz</h1>
 
 A lightweight Windows desktop app for testing Android devices over USB. It gives you one tab per device, with a clickable live mirror of the main screen, the customer screen when one is detected, and a filtered logcat panel.
 
@@ -22,8 +22,8 @@ Built with Tauri 2 (Rust and React/TypeScript). It talks to the adb server that 
 
 ## Install
 
-1. Install the Android SDK platform-tools (they come with Android Studio). tri.scrnz uses the SDK's adb and never ships its own. It finds the SDK through `ANDROID_HOME`, `ANDROID_SDK_ROOT` or `%LOCALAPPDATA%\Android\Sdk`.
-2. Download the installer (`tri.scrnz_<version>_x64-setup.exe`) from the [Releases](https://github.com/rddolor27/k3-scrnz/releases) page and run it. The installer is not code-signed, so Windows SmartScreen may ask you to confirm.
+1. Install the Android SDK platform-tools (they come with Android Studio). ad3.scrnz uses the SDK's adb and never ships its own. It finds the SDK through `ANDROID_HOME`, `ANDROID_SDK_ROOT` or `%LOCALAPPDATA%\Android\Sdk`.
+2. Download the installer (`ad3.scrnz_<version>_x64-setup.exe`) from the [Releases](https://github.com/rddolor27/ad3-scrnz/releases) page and run it. The installer is not code-signed, so Windows SmartScreen may ask you to confirm.
 3. Turn on USB debugging on the device, connect it over USB and accept the debugging prompt.
 
 Requires Windows 10 or 11 with the WebView2 Runtime (part of Windows 11; the installer downloads it on Windows 10 if it is missing).
@@ -55,7 +55,7 @@ The NSIS installer is written to `src-tauri/target/release/bundle/nsis/`.
 
 ## License
 
-tri.scrnz is licensed under the [Apache License 2.0](LICENSE). The installer ships `LICENSE` and `NOTICE` next to the app.
+ad3.scrnz is licensed under the [Apache License 2.0](LICENSE). The installer ships `LICENSE` and `NOTICE` next to the app.
 
 ## Third-party
 

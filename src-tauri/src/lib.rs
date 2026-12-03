@@ -39,7 +39,7 @@ fn log_plugin<R: tauri::Runtime>() -> TauriPlugin<R> {
         .targets([
             Target::new(TargetKind::Stdout),
             Target::new(TargetKind::LogDir {
-                file_name: Some("tri-scrnz".into()),
+                file_name: Some("ad3-scrnz".into()),
             }),
         ])
         .level(level)

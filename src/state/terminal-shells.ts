@@ -3,7 +3,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { warn } from '../lib/log'
 import { listTerminalShells, type ShellInfo } from '../lib/terminal'
 
-const SHELL_KEY = 'tri.terminalShell'
+const SHELL_KEY = 'ad3.terminalShell'
 
 interface ShellState {
 	shells: ShellInfo[]

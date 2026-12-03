@@ -68,7 +68,7 @@ pub fn curl_message(status: ExitStatus, stderr: &[u8]) -> String {
 }
 
 fn temp_dir(root: &Path) -> PathBuf {
-    root.join(".temp").join("tri-scrnz")
+    root.join(".temp").join("ad3-scrnz")
 }
 
 async fn fresh_dir(dir: &Path) -> Result<(), SysImgError> {
@@ -365,7 +365,7 @@ fn swap(staging: &Path, target: &Path) -> Result<(), SysImgError> {
         .parent()
         .ok_or_else(|| SysImgError::Unsafe(target.display().to_string()))?;
     let name = target.file_name().unwrap_or_default().to_string_lossy();
-    let backup = parent.join(format!(".tri-scrnz-old-{name}"));
+    let backup = parent.join(format!(".ad3-scrnz-old-{name}"));
     std::fs::create_dir_all(parent)?;
     if exists(&backup) {
         if exists(target) {

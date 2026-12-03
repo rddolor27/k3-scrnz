@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-const HIDDEN_KEY = 'tri.gridHidden'
+const HIDDEN_KEY = 'ad3.gridHidden'
 
 export interface HiddenDevices {
 	hidden: ReadonlySet<string>

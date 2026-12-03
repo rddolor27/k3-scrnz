@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    tri_scrnz_lib::run()
+    ad3_scrnz_lib::run()
 }

@@ -92,7 +92,7 @@ pub async fn list_apps(
     jar: &[u8],
 ) -> Result<Vec<(String, String)>, ScrcpyError> {
     let path = format!(
-        "/data/local/tmp/tri-scrnz-apps-{:016x}.jar",
+        "/data/local/tmp/ad3-scrnz-apps-{:016x}.jar",
         rand::random::<u64>()
     );
     adb::push(server, sel, jar, &path, MODE_FILE_0644).await?;

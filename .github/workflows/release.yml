@@ -68,7 +68,7 @@ jobs:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               with:
                   tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-                  releaseName: tri.scrnz ${{ github.ref_name }}
+                  releaseName: ad3.scrnz ${{ github.ref_name }}
                   releaseBody: |
                       Download the installer for your computer from the assets below.
 
@@ -82,13 +82,13 @@ jobs:
                       | Fedora, openSUSE | `.x86_64.rpm`, or `.aarch64.rpm` on Arm |
                       | Other Linux (x64) | `_amd64.AppImage` |
 
-                      You also need the Android SDK platform-tools (they come with Android Studio). tri.scrnz uses the SDK's adb and finds it through `ANDROID_HOME`, `ANDROID_SDK_ROOT` or Android Studio's default SDK folder.
+                      You also need the Android SDK platform-tools (they come with Android Studio). ad3.scrnz uses the SDK's adb and finds it through `ANDROID_HOME`, `ANDROID_SDK_ROOT` or Android Studio's default SDK folder.
 
-                      The builds are not code-signed. Windows SmartScreen may ask you to confirm: choose More info, then Run anyway. If macOS won't open the app, run `xattr -dr com.apple.quarantine /Applications/tri.scrnz.app` once.
+                      The builds are not code-signed. Windows SmartScreen may ask you to confirm: choose More info, then Run anyway. If macOS won't open the app, run `xattr -dr com.apple.quarantine /Applications/ad3.scrnz.app` once.
                   releaseDraft: true
                   args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
             - uses: actions/upload-artifact@v4
               with:
-                  name: tri-scrnz-${{ matrix.target }}
+                  name: ad3-scrnz-${{ matrix.target }}
                   path: src-tauri/target/${{ matrix.target }}/release/bundle/
                   if-no-files-found: error

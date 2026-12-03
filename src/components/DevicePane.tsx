@@ -31,10 +31,10 @@ const PANEL_LABELS: Record<BottomPanel, string> = {
 	terminal: 'Terminal',
 }
 
-const LOG_HEIGHT_KEY = 'tri.logHeight'
-const LOG_HIDDEN_KEY = 'tri.logCollapsed'
-const CLOSED_PANELS_KEY = 'tri.closedPanels'
-const CUSTOMER_KEY = 'tri.customerPanel'
+const LOG_HEIGHT_KEY = 'ad3.logHeight'
+const LOG_HIDDEN_KEY = 'ad3.logCollapsed'
+const CLOSED_PANELS_KEY = 'ad3.closedPanels'
+const CUSTOMER_KEY = 'ad3.customerPanel'
 const MIN_LOG = 120
 // The emulator encodes in software; a smaller stream keeps lag low.
 const EMULATOR_MAX_SIZE = 1280

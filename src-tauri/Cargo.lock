@@ -3,6 +3,32 @@
 version = 4
 
 [[package]]
+name = "ad3-scrnz"
+version = "0.0.1"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "portable-pty",
+ "rand",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sysinfo",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-clipboard-manager",
+ "tauri-plugin-dialog",
+ "tauri-plugin-log",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "zip",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4357,32 +4383,6 @@ dependencies = [
  "memchr",
  "nom",
  "petgraph",
-]
-
-[[package]]
-name = "tri-scrnz"
-version = "0.0.1"
-dependencies = [
- "bytes",
- "futures-util",
- "portable-pty",
- "rand",
- "regex",
- "serde",
- "serde_json",
- "sha1",
- "sysinfo",
- "tauri",
- "tauri-build",
- "tauri-plugin-clipboard-manager",
- "tauri-plugin-dialog",
- "tauri-plugin-log",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "tracing",
- "zip",
 ]
 
 [[package]]

@@ -365,7 +365,7 @@ export const CreateAvdForm = ({
 					)}
 				</div>
 				<span className='avd-note'>
-					tri.scrnz shows it next to the main screen, like a real
+					ad3.scrnz shows it next to the main screen, like a real
 					customer display.
 				</span>
 			</div>

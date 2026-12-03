@@ -13,7 +13,7 @@ use crate::files::{self, FilesError};
 use crate::mirror::MirrorHub;
 use crate::scrcpy::server;
 
-const INSTALL_HEADER: &str = "x-tri-install";
+const INSTALL_HEADER: &str = "x-ad3-install";
 const MAX_APK: u64 = 512 * 1024 * 1024;
 const PUSH_TIMEOUT: Duration = Duration::from_secs(300);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
@@ -130,7 +130,7 @@ async fn install(serial: &str, name: &str, apk: &[u8]) -> Result<String, AppsErr
     let server = AdbServer::default();
     let sel = DeviceSel::Serial(serial.to_owned());
     let remote = format!(
-        "/data/local/tmp/tri-scrnz-install-{:016x}.apk",
+        "/data/local/tmp/ad3-scrnz-install-{:016x}.apk",
         rand::random::<u64>()
     );
     let result = stage_and_install(&server, &sel, apk, &remote).await;

@@ -52,8 +52,8 @@ export const DEFAULT_LOG_FILTER: LogFilter = {
 	onlyApp: false,
 }
 
-export const FOCUS_LOG_FILTER_EVENT = 'tri-focus-log-filter'
-export const APP_PACKAGE_EVENT = 'tri-app-package-changed'
+export const FOCUS_LOG_FILTER_EVENT = 'ad3-focus-log-filter'
+export const APP_PACKAGE_EVENT = 'ad3-app-package-changed'
 
 const LEVEL_BY_VALUE = new Map<number, LogLevel>(
 	LOG_LEVELS.map((level): [number, LogLevel] => [level.value, level]),

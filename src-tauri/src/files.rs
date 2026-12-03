@@ -561,7 +561,7 @@ pub(crate) fn downloads_root(app: &AppHandle) -> Result<PathBuf, FilesError> {
         .path()
         .download_dir()
         .map_err(|e| FilesError::App(format!("no Downloads folder: {e}")))?;
-    Ok(dir.join("tri-scrnz"))
+    Ok(dir.join("ad3-scrnz"))
 }
 
 fn cache_root(app: &AppHandle) -> Result<PathBuf, FilesError> {
@@ -1120,7 +1120,7 @@ async fn upload(
                 )));
             }
             let staging = format!(
-                "/data/local/tmp/tri-scrnz-upload-{:016x}",
+                "/data/local/tmp/ad3-scrnz-upload-{:016x}",
                 rand::random::<u64>()
             );
             let copied =
@@ -1276,7 +1276,7 @@ pub async fn delete_path(
 #[tauri::command]
 pub fn reveal_file(app: AppHandle, path: String) -> Result<(), FilesError> {
     let refused =
-        || FilesError::Refused("only files tri.scrnz saved or opened can be shown".into());
+        || FilesError::Refused("only files ad3.scrnz saved or opened can be shown".into());
     if path
         .chars()
         .any(|c| c.is_control() || matches!(c, '"' | '<' | '>' | '|' | '?' | '*'))

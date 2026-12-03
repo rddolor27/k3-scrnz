@@ -31,8 +31,8 @@ const TILE_CHROME_H = 44
 // Must match the padding and border of `.grid-tile`, both sides.
 const TILE_CHROME_W = 18
 const DRAG_START_PX = 3
-const RECTS_KEY = 'tri.gridRects'
-const SPLITS_KEY = 'tri.gridSplits'
+const RECTS_KEY = 'ad3.gridRects'
+const SPLITS_KEY = 'ad3.gridSplits'
 const EDGES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const
 
 type Edge = (typeof EDGES)[number]
