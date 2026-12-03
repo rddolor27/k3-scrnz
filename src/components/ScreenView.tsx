@@ -27,6 +27,7 @@ import { registerTap, tapKey } from '../video/frame-taps'
 import type { WorkerEvent, WorkerInit, WorkerRequest } from '../video/protocol'
 import { CaptureButtons } from './CaptureButtons'
 import { IconButton } from './IconButton'
+import { RotationLockMenu } from './RotationLockMenu'
 
 const IDLE_AFTER_MS = 3000
 const RETRY_DELAYS_MS = [1000, 2000, 5000]
@@ -718,6 +719,7 @@ export const ScreenView = ({
 							hint='Rotate the device between portrait and landscape (apps locked to one orientation stay put)'
 							onClick={rotateDevice}
 						/>
+						<RotationLockMenu serial={serial} showNote={showNote} />
 					</span>
 					{captureButtons}
 					{captureExtra}

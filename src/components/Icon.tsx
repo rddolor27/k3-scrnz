@@ -40,6 +40,19 @@ const GLYPHS = {
 			<path d='M11.5 7.6 13 9.1l1.5-1.5' />
 		</>
 	),
+	rotationLock: (
+		<>
+			<rect x='2.5' y='2.5' width='6.5' height='11' rx='1.3' />
+			<rect x='10' y='9' width='4' height='3.6' rx='0.7' />
+			<path d='M10.9 9V7.9a1.1 1.1 0 0 1 2.2 0V9' />
+		</>
+	),
+	phoneLandscape: (
+		<>
+			<rect x='2' y='4.5' width='12' height='7' rx='1.6' />
+			<path d='M11.6 7v2' />
+		</>
+	),
 	camera: (
 		<>
 			<path d='M2.5 5.5a1 1 0 0 1 1-1h1.8l1-1.5h3.4l1 1.5h1.8a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z' />

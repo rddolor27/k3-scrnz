@@ -9,6 +9,7 @@ mod emulator;
 mod files;
 mod logcat;
 mod mirror;
+mod rotation;
 mod scrcpy;
 mod stats;
 mod sysimg;
@@ -106,6 +107,7 @@ pub fn run() {
             mirror::start_mirror,
             mirror::stop_mirror,
             mirror::device_power,
+            rotation::set_rotation_lock,
             devices::list_devices,
             devices::get_adb_status,
             devices::set_device_name,

@@ -371,6 +371,13 @@ export const devicePower = (
 ): Promise<'Awake' | 'Asleep'> =>
 	invoke<'Awake' | 'Asleep'>('device_power', { serial, action })
 
+export type RotationLock = 'auto' | 'portrait' | 'landscape'
+
+export const setRotationLock = (
+	serial: string,
+	lock: RotationLock,
+): Promise<string> => invoke<string>('set_rotation_lock', { serial, lock })
+
 export const onSessionState = (
 	handler: (state: SessionState) => void,
 ): Promise<UnlistenFn> =>

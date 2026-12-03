@@ -10,7 +10,7 @@ Built with Tauri 2 (Rust and React/TypeScript). It talks to the adb server that 
 
 ## Features
 
-- **Device tabs.** One tab per connected device or emulator, with a live mirror you can click, type and scroll in, plus Back, Home, Recents, power, volume and rotate buttons.
+- **Device tabs.** One tab per connected device or emulator, with a live mirror you can click, type and scroll in, plus Back, Home, Recents, power, volume and rotate buttons. A rotation lock keeps the device in portrait or landscape, even in apps that ask for the other orientation (Android 10 and later), until you switch auto-rotate back on.
 - **Customer screen.** A second (presentation) display is detected and mirrored next to the main screen, view-only.
 - **All devices.** Every device as a tile on one board. Drag a tile by its header, resize it from any side, drag the divider between its two screens, hide the devices you don't need there, and record the whole board as one MP4.
 - **Logcat.** Live, filtered by level, tag, text or regex, and by the app you pick.

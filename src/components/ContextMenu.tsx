@@ -3,6 +3,7 @@ import './ContextMenu.css'
 import {
 	type JSX,
 	type KeyboardEvent as ReactKeyboardEvent,
+	type RefObject,
 	useEffect,
 	useLayoutEffect,
 	useRef,
@@ -30,6 +31,7 @@ interface ContextMenuProps {
 	y: number
 	label: string
 	items: MenuEntry[]
+	anchorRef?: RefObject<HTMLElement | null>
 	onClose: () => void
 }
 
@@ -38,6 +40,7 @@ export const ContextMenu = ({
 	y,
 	label,
 	items,
+	anchorRef,
 	onClose,
 }: ContextMenuProps): JSX.Element => {
 	const ref = useRef<HTMLDivElement>(null)
@@ -67,7 +70,11 @@ export const ContextMenu = ({
 	useEffect(() => {
 		const close = (): void => onCloseRef.current()
 		const onPointerDown = (e: PointerEvent): void => {
-			if (e.target instanceof Node && ref.current?.contains(e.target))
+			if (
+				e.target instanceof Node &&
+				(ref.current?.contains(e.target) ||
+					anchorRef?.current?.contains(e.target))
+			)
 				return
 			close()
 		}
@@ -86,7 +93,7 @@ export const ContextMenu = ({
 			window.removeEventListener('blur', close)
 			window.removeEventListener('resize', close)
 		}
-	}, [])
+	}, [anchorRef])
 
 	const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
 		const buttons = Array.from(
@@ -106,6 +113,7 @@ export const ContextMenu = ({
 			e.preventDefault()
 			e.stopPropagation()
 			onClose()
+			anchorRef?.current?.focus()
 		}
 	}
 
@@ -138,6 +146,7 @@ export const ContextMenu = ({
 						title={entry.hint}
 						onClick={() => {
 							onClose()
+							anchorRef?.current?.focus()
 							entry.onSelect()
 						}}
 					>
