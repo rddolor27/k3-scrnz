@@ -79,8 +79,13 @@ export const ContextMenu = ({
 			close()
 		}
 		const onScroll = (e: Event): void => {
-			if (e.target instanceof Node && ref.current?.contains(e.target))
-				return
+			const target = e.target
+			if (target instanceof Node) {
+				if (ref.current?.contains(target)) return
+				// Only scrolls that move the anchor detach the menu; logcat scrolls on every batch.
+				const anchor = anchorRef?.current
+				if (anchor && !target.contains(anchor)) return
+			}
 			close()
 		}
 		window.addEventListener('pointerdown', onPointerDown, true)
